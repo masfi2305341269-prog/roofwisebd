@@ -84,7 +84,14 @@ class Settings(BaseModel):
     # Storage Paths
     UPLOAD_DIR: Path = BASE_DIR / "uploads"
     DATA_DIR: Path = BASE_DIR.parent / "data"
-    MODELS_DIR: Path = BASE_DIR.parent / "models"
+    MODELS_DIR: Path = Path(os.getenv("MODELS_DIR") or str(BASE_DIR.parent / "models"))
+    # Optional remote URLs to fetch ML model weights in production (when excluded from Git)
+    MODEL_BASE_URL: str = os.getenv("MODEL_BASE_URL", "").strip()
+    ML1_MODEL_URL: str = os.getenv("ML1_MODEL_URL", "").strip()
+    ML2_GATEKEEPER_URL: str = os.getenv("ML2_GATEKEEPER_URL", "").strip()
+    ML2_SOILING_URL: str = os.getenv("ML2_SOILING_URL", "").strip()
+    ML3_MODEL_URL: str = os.getenv("ML3_MODEL_URL", "").strip()
+    ML3_FEATURES_URL: str = os.getenv("ML3_FEATURES_URL", "").strip()
     DATABASE_URL: str = Field(default_factory=lambda: os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR}/roofwise.db"))
     
     # SREDA Net Metering Guideline 2025 Compliance

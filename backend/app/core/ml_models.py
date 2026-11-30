@@ -10,7 +10,9 @@ Loads weights once at application startup into memory.
 """
 
 import logging
+import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 import numpy as np
@@ -20,6 +22,44 @@ from PIL import Image
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_model_file(local_path: Path, relative_subpath: str, explicit_url: str = "") -> Path:
+    """
+    Ensure a model weight file exists locally, downloading it from remote storage
+    if absent and a URL (explicit or via MODEL_BASE_URL) is configured.
+    Uses atomic temp-file replacement so multi-worker startup stays safe.
+    """
+    if local_path.exists() and local_path.stat().st_size > 0:
+        return local_path
+
+    base_url = getattr(settings, "MODEL_BASE_URL", "").strip().rstrip("/")
+    url = (explicit_url or "").strip() or (f"{base_url}/{relative_subpath}" if base_url else "")
+    if not url:
+        return local_path
+
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Optional[Path] = None
+    try:
+        import httpx
+        logger.info(f"Downloading missing model artifact {relative_subpath} from configured remote URL...")
+        with tempfile.NamedTemporaryFile(dir=local_path.parent, prefix=f".{local_path.name}.", suffix=".tmp", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            with httpx.stream("GET", url, follow_redirects=True, timeout=180.0) as resp:
+                resp.raise_for_status()
+                for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                    if chunk:
+                        tmp.write(chunk)
+        os.replace(tmp_path, local_path)
+        logger.info(f"Downloaded model artifact to {local_path}")
+    except Exception as e:
+        logger.error(f"Failed downloading model artifact {relative_subpath}: {e}")
+        if tmp_path and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    return local_path
 
 # Model Holder Singletons
 _ML1_BUNDLE: Optional[Dict[str, Any]] = None
@@ -33,7 +73,11 @@ _ML3_FEATURES = None
 def load_ml1_model():
     """Load ML1 HistGradientBoostingRegressor model bundle."""
     global _ML1_BUNDLE
-    model_path = settings.MODELS_DIR / "generation" / "ML1_Normal_Generation_Model.pkl"
+    model_path = _ensure_model_file(
+        settings.MODELS_DIR / "generation" / "ML1_Normal_Generation_Model.pkl",
+        "generation/ML1_Normal_Generation_Model.pkl",
+        settings.ML1_MODEL_URL,
+    )
     if not model_path.exists():
         logger.warning(f"ML1 model file not found at {model_path}")
         return None
@@ -122,8 +166,16 @@ def load_ml2_models():
     """Load ML2 Gatekeeper (MobileNetV2) and Soiling Classifier (EfficientNetB0)."""
     global _ML2_GATEKEEPER, _ML2_SOILING, _ML2_EVAL_TRANSFORM
     dust_dir = settings.MODELS_DIR / "dust"
-    gate_path = dust_dir / "gatekeeper_mobilenet_v2.pt"
-    eff_path = dust_dir / "ml2_final_best_model.pt"
+    gate_path = _ensure_model_file(
+        dust_dir / "gatekeeper_mobilenet_v2.pt",
+        "dust/gatekeeper_mobilenet_v2.pt",
+        settings.ML2_GATEKEEPER_URL,
+    )
+    eff_path = _ensure_model_file(
+        dust_dir / "ml2_final_best_model.pt",
+        "dust/ml2_final_best_model.pt",
+        settings.ML2_SOILING_URL,
+    )
 
     try:
         import torch
@@ -264,8 +316,16 @@ def load_ml3_model():
     """Load ML3 Random Forest Regressor and feature columns if present."""
     global _ML3_MODEL, _ML3_FEATURES
     roof_dir = settings.MODELS_DIR / "rooftop"
-    model_path = roof_dir / "best_ml3_rf.joblib"
-    features_path = roof_dir / "ml3_feature_cols.joblib"
+    model_path = _ensure_model_file(
+        roof_dir / "best_ml3_rf.joblib",
+        "rooftop/best_ml3_rf.joblib",
+        settings.ML3_MODEL_URL,
+    )
+    features_path = _ensure_model_file(
+        roof_dir / "ml3_feature_cols.joblib",
+        "rooftop/ml3_feature_cols.joblib",
+        settings.ML3_FEATURES_URL,
+    )
 
     if not model_path.exists() or not features_path.exists():
         logger.warning(f"ML3 model files not found in {roof_dir}")

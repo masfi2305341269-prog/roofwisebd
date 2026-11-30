@@ -82,3 +82,25 @@ services:
 
       - key: RATE_LIMIT_ESTIMATED_WORKERS
         value: "2"
+
+      # ML Model Artifacts (excluded from Git; fetched at startup or stored on mounted disk)
+      - key: MODELS_DIR
+        value: ""
+
+      - key: MODEL_BASE_URL
+        value: ""
+
+      - key: ML1_MODEL_URL
+        value: ""
+
+      - key: ML2_GATEKEEPER_URL
+        value: ""
+
+      - key: ML2_SOILING_URL
+        value: ""
+
+      - key: ML3_MODEL_URL
+        value: ""
+
+      - key: ML3_FEATURES_URL
+        value: ""

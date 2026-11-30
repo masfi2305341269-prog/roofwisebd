@@ -8,7 +8,7 @@ services:
     name: roofwisebd-backend
     runtime: python
     region: singapore          # closest to Bangladesh; change to frankfurt if needed
-    plan: starter              # ML models require ≥1 GB RAM — free tier (512 MB) will OOM
+    plan: free                 # Free tier (512 MB RAM) - initial testing option
 
     # Root of the FastAPI project inside your repo
     rootDir: backend

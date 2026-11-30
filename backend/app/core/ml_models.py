@@ -252,6 +252,8 @@ def predict_ml2_panel(image_path: Path) -> Optional[Dict[str, Any]]:
     try:
         import torch
         with Image.open(image_path) as im:
+            if im.size[0] > 1024 or im.size[1] > 1024:
+                im.thumbnail((1024, 1024))
             im_rgb = im.convert("RGB")
             width, height = im_rgb.size
             img_tensor = _ML2_EVAL_TRANSFORM(im_rgb).unsqueeze(0)
@@ -316,11 +318,22 @@ def load_ml3_model():
     """Load ML3 Random Forest Regressor and feature columns if present."""
     global _ML3_MODEL, _ML3_FEATURES
     roof_dir = settings.MODELS_DIR / "rooftop"
+
+    # Prioritize compact model (14.2 MB) if present locally or requested via URL
+    compact_file = roof_dir / "best_ml3_rf_compact.joblib"
+    orig_file = roof_dir / "best_ml3_rf.joblib"
+    use_compact = compact_file.exists() or "compact" in (settings.ML3_MODEL_URL or "").lower()
+    target_local = compact_file if use_compact else orig_file
+    rel_subpath = "rooftop/best_ml3_rf_compact.joblib" if use_compact else "rooftop/best_ml3_rf.joblib"
+
     model_path = _ensure_model_file(
-        roof_dir / "best_ml3_rf.joblib",
-        "rooftop/best_ml3_rf.joblib",
+        target_local,
+        rel_subpath,
         settings.ML3_MODEL_URL,
     )
+    if not model_path.exists() and orig_file.exists():
+        model_path = orig_file
+
     features_path = _ensure_model_file(
         roof_dir / "ml3_feature_cols.joblib",
         "rooftop/ml3_feature_cols.joblib",
@@ -335,7 +348,8 @@ def load_ml3_model():
         import joblib
         _ML3_MODEL = joblib.load(str(model_path))
         _ML3_FEATURES = joblib.load(str(features_path))
-        logger.info("Successfully loaded ML3 Rooftop Potential Model (Random Forest)")
+        model_desc = "Compact Random Forest (30 trees)" if "compact" in model_path.name else "Random Forest"
+        logger.info(f"Successfully loaded ML3 Rooftop Potential Model ({model_desc})")
         return _ML3_MODEL, _ML3_FEATURES
     except Exception as e:
         logger.error(f"Error loading ML3 model: {e}", exc_info=True)
@@ -418,9 +432,15 @@ def predict_ml3_rooftop(
 
 
 def load_all_models():
-    """Triggered on FastAPI startup to preload all models once."""
-    logger.info("Pre-loading RoofwiseBD ML models into memory...")
-    load_ml1_model()
-    load_ml2_models()
-    load_ml3_model()
+    """Triggered on FastAPI startup to preload models appropriate for SERVICE_ROLE."""
+    role = getattr(settings, "SERVICE_ROLE", "core").lower()
+    logger.info(f"Pre-loading RoofwiseBD ML models for SERVICE_ROLE={role}...")
+    if role == "dust":
+        load_ml2_models()
+    else:
+        load_ml1_model()
+        load_ml3_model()
+        # In monolithic/dev mode without DUST_SERVICE_URL, load ML2 locally if available
+        if not getattr(settings, "DUST_SERVICE_URL", ""):
+            load_ml2_models()
     logger.info("Pre-loading RoofwiseBD ML models complete.")

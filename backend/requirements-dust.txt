@@ -1,0 +1,13 @@
+# RoofwiseBD Dust Inspection API Dependencies (roofwise-dust-api)
+# Standalone dedicated ML2 microservice with CPU-only PyTorch.
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+python-multipart>=0.0.12
+pillow>=10.0.0
+numpy>=1.26.0
+httpx>=0.28.0
+# CPU-only PyTorch wheels (avoids ~2.5 GB CUDA download on Render/Linux)
+# See: https://download.pytorch.org/whl/cpu
+torch>=2.0.0+cpu
+torchvision>=0.15.0+cpu

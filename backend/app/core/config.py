@@ -92,6 +92,13 @@ class Settings(BaseModel):
     ML2_SOILING_URL: str = os.getenv("ML2_SOILING_URL", "").strip()
     ML3_MODEL_URL: str = os.getenv("ML3_MODEL_URL", "").strip()
     ML3_FEATURES_URL: str = os.getenv("ML3_FEATURES_URL", "").strip()
+
+    # Two-Backend Microservice Architecture
+    SERVICE_ROLE: str = os.getenv("SERVICE_ROLE", "core").lower()
+    DUST_SERVICE_URL: str = os.getenv("DUST_SERVICE_URL", "").strip()
+    INTERNAL_GATEWAY_SECRET: str = os.getenv("INTERNAL_GATEWAY_SECRET", "").strip()
+    MAX_CONCURRENT_INFERENCES: int = int(os.getenv("MAX_CONCURRENT_INFERENCES", "1"))
+
     DATABASE_URL: str = Field(default_factory=lambda: os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR}/roofwise.db"))
     
     # SREDA Net Metering Guideline 2025 Compliance
@@ -150,6 +157,26 @@ class Settings(BaseModel):
 
         errors: list[str] = []
 
+        # Dust API Microservice: Dedicated check (no DB, JWT, or SMTP required)
+        if self.SERVICE_ROLE == "dust":
+            if not self.INTERNAL_GATEWAY_SECRET or len(self.INTERNAL_GATEWAY_SECRET) < 16:
+                errors.append(
+                    "INTERNAL_GATEWAY_SECRET must be configured with at least 16 characters for the Dust API service."
+                )
+            if errors:
+                formatted = "\n  ".join(f"[{i+1}] {e}" for i, e in enumerate(errors))
+                raise RuntimeError(
+                    f"\n\n{'='*70}\n"
+                    f"PRODUCTION DUST API CONFIGURATION ERROR — Server startup aborted.\n"
+                    f"{'='*70}\n"
+                    f"The following required production settings are missing or insecure:\n\n"
+                    f"  {formatted}\n\n"
+                    f"Set these values via environment variables before starting in production.\n"
+                    f"{'='*70}\n"
+                )
+            return
+
+        # Core API Checks:
         # 1. JWT secret key must not be a known weak/default value
         if self.JWT_SECRET_KEY in _KNOWN_WEAK_JWT_KEYS:
             errors.append(
@@ -221,6 +248,13 @@ class Settings(BaseModel):
             errors.append(
                 "AUTH_MODE=supabase but SUPABASE_JWT_SECRET is not set. "
                 "Get this from Supabase Dashboard > Settings > API > JWT Secret."
+            )
+
+        # 8. Core API microservice secret validation
+        if self.DUST_SERVICE_URL and (not self.INTERNAL_GATEWAY_SECRET or len(self.INTERNAL_GATEWAY_SECRET) < 16):
+            errors.append(
+                "DUST_SERVICE_URL is configured but INTERNAL_GATEWAY_SECRET is missing or too short (min 16 chars). "
+                "Both services must share the same secret in production."
             )
 
         if errors:

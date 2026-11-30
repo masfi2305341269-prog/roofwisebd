@@ -47,18 +47,20 @@ def inspect_system_status() -> SystemStatusResponse:
     dust_dir = models_dir / "dust"
     dust_gate_pt = dust_dir / "gatekeeper_mobilenet_v2.pt"
     dust_eff_pt = dust_dir / "ml2_final_best_model.pt"
-    dust_found = dust_eff_pt.exists()
-    dust_weights_path = str(dust_eff_pt) if dust_found else None
+    dust_local_found = dust_eff_pt.exists()
+    dust_remote_configured = bool(getattr(settings, "DUST_SERVICE_URL", ""))
+    dust_active = dust_local_found or dust_remote_configured
+    dust_weights_path = str(dust_eff_pt) if dust_local_found else (settings.DUST_SERVICE_URL if dust_remote_configured else None)
 
     model_dust = ModelRegistryItem(
         id="ml-2-dust",
         name="Solar Panel Inspection & Dust Classifier (ML2)",
         target_task="Two-stage: Verify solar panel (Gatekeeper), then classify Clean vs Dusty",
-        algorithm="MobileNetV2 Gatekeeper + EfficientNetB0 Soiling Classifier",
+        algorithm="MobileNetV2 Gatekeeper + EfficientNetB0 Soiling Classifier (Dedicated Microservice)" if dust_remote_configured else "MobileNetV2 Gatekeeper + EfficientNetB0 Soiling Classifier",
         framework="PyTorch / Torchvision",
-        status="active_trained" if dust_found else "not_connected",
+        status="active_trained" if dust_active else "not_connected",
         model_file_expected="models/dust/ml2_final_best_model.pt & gatekeeper_mobilenet_v2.pt",
-        model_file_found=dust_found,
+        model_file_found=dust_active,
         weights_path=dust_weights_path,
         input_features_planned=["224x224x3 RGB normalized image tensor"],
         academic_scope="SolNet Clean & Dusty Solar Panel Image Dataset + Non-Solar Gatekeeper",
@@ -67,19 +69,23 @@ def inspect_system_status() -> SystemStatusResponse:
 
     # 3. Inspect ML 3: Rooftop Solar Potential (Random Forest)
     roof_dir = models_dir / "rooftop"
-    roof_rf_joblib = roof_dir / "best_ml3_rf.joblib"
+    roof_rf_compact = roof_dir / "best_ml3_rf_compact.joblib"
+    roof_rf_orig = roof_dir / "best_ml3_rf.joblib"
+    roof_rf_joblib = roof_rf_compact if roof_rf_compact.exists() else roof_rf_orig
     roof_cols_joblib = roof_dir / "ml3_feature_cols.joblib"
     roof_found = roof_rf_joblib.exists() and roof_cols_joblib.exists()
     roof_weights_path = str(roof_rf_joblib) if roof_found else None
+
+    algo_desc = "RandomForestRegressor (Compact 30 trees, max_depth=16)" if roof_rf_compact.exists() else "RandomForestRegressor (120 estimators, max_depth=18)"
 
     model_roof = ModelRegistryItem(
         id="ml-3-rooftop",
         name="Rooftop Solar Potential Estimator (ML3)",
         target_task="Predict annual rooftop solar energy potential (kWh/year)",
-        algorithm="RandomForestRegressor (120 estimators, max_depth=18)",
+        algorithm=algo_desc,
         framework="Scikit-learn / Joblib",
         status="active_trained" if roof_found else "not_connected",
-        model_file_expected="models/rooftop/best_ml3_rf.joblib & ml3_feature_cols.joblib",
+        model_file_expected="models/rooftop/best_ml3_rf_compact.joblib & ml3_feature_cols.joblib",
         model_file_found=roof_found,
         weights_path=roof_weights_path,
         input_features_planned=[

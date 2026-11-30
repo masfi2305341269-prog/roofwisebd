@@ -14,10 +14,13 @@ from app.schemas.dust import DustPredictionResponse
 
 
 def analyze_panel_image(image_path: Path) -> DustPredictionResponse:
-    # 1. Inspect image dimensions
+    # 1. Inspect image dimensions and apply safe thumbnailing
     try:
         with Image.open(image_path) as im:
             width, height = im.size
+            # Pre-scale if dimensions exceed 1024px to prevent memory spike on high-res camera photos
+            if width > 1024 or height > 1024:
+                im.thumbnail((1024, 1024))
             im_rgb = im.convert("RGB")
             stat = ImageStat.Stat(im_rgb)
             mean_brightness = sum(stat.mean) / 3.0

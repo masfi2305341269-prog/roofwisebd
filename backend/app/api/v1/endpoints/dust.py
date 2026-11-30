@@ -18,8 +18,9 @@ async def predict_dust(file: UploadFile = File(...)):
             detail=f"Invalid file extension {suffix}. Supported: JPG, JPEG, PNG, WEBP."
         )
 
-    # Save to uploads folder
-    save_path = settings.UPLOAD_DIR / f"panel_{file.filename}"
+    # Save to uploads folder safely (basename only to prevent path traversal)
+    safe_name = Path(file.filename or "temp.jpg").name
+    save_path = settings.UPLOAD_DIR / f"panel_{safe_name}"
     try:
         with open(save_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)

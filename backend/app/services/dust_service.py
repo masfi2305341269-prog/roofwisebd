@@ -1,40 +1,20 @@
 """
-RoofwiseBD Solar Panel Dust Detection Service
----------------------------------------------
-Classifies solar panel surface condition (Clean vs Dusty).
-Prepares MobileNetV2 Keras model integration and transparent fallback.
+RoofwiseBD Solar Panel Dust & Soiling Detection Service
+-------------------------------------------------------
+Two-stage deep learning pipeline:
+1. Gatekeeper (MobileNetV2): Verifies if the input image is an authentic photovoltaic panel.
+2. Soiling Classifier (EfficientNetB0): Evaluates panel cleanliness (Clean vs Dusty).
 """
 
 from pathlib import Path
-from typing import Tuple, Optional
 from PIL import Image, ImageStat
 from app.core.config import settings
+from app.core import ml_models
 from app.schemas.dust import DustPredictionResponse
 
-def get_trained_dust_model():
-    """Checks if trained MobileNetV2 weights exist in models/dust/"""
-    model_dir = settings.MODELS_DIR / "dust"
-    keras_path = model_dir / "mobilenetv2_dust.keras"
-    h5_path = model_dir / "model.h5"
-    
-    if keras_path.exists():
-        try:
-            import tensorflow as tf
-            model = tf.keras.models.load_model(str(keras_path))
-            return model, "mobilenetv2_dust.keras"
-        except Exception:
-            return None, None
-    elif h5_path.exists():
-        try:
-            import tensorflow as tf
-            model = tf.keras.models.load_model(str(h5_path))
-            return model, "model.h5"
-        except Exception:
-            return None, None
-    return None, None
 
 def analyze_panel_image(image_path: Path) -> DustPredictionResponse:
-    # 1. Inspect image using PIL
+    # 1. Inspect image dimensions
     try:
         with Image.open(image_path) as im:
             width, height = im.size
@@ -45,51 +25,56 @@ def analyze_panel_image(image_path: Path) -> DustPredictionResponse:
     except Exception as e:
         raise ValueError(f"Unable to read image file: {str(e)}")
 
-    # 2. Check for trained MobileNetV2 model
-    model, model_filename = get_trained_dust_model()
+    # 2. Run trained ML2 two-stage pipeline
+    ml_res = ml_models.predict_ml2_panel(image_path)
 
-    if model:
-        # Run actual Keras inference
-        import numpy as np
-        resized = im_rgb.resize((224, 224))
-        arr = np.expand_dims(np.array(resized) / 255.0, axis=0)
-        preds = model.predict(arr)
-        score = float(preds[0][0])
-        is_dusty = score > 0.5
-        classification = "Dusty" if is_dusty else "Clean"
-        model_score = round(score if is_dusty else 1.0 - score, 3)
-        model_status = f"Trained MobileNetV2 Active ({model_filename})"
+    if ml_res:
+        classification = ml_res["classification"]
+        model_score = ml_res["model_score"]
+        model_status = ml_res["model_status"]
         is_demo = False
-        explanation = "Classified via fine-tuned MobileNetV2 model trained on SolNet dataset."
+        explanation = ml_res["explanation"]
+
+        if classification == "Non-Solar":
+            recommendation = (
+                "The uploaded photo does not appear to be a solar panel. "
+                "The gatekeeper MobileNetV2 filtered this image out to prevent false dust readings."
+            )
+            tip = (
+                "Inspection Guidance: Please upload a clear photo showing the surface cells of your "
+                "rooftop solar panels from 1–2 meters away under daylight conditions."
+            )
+        elif classification == "Dusty":
+            recommendation = (
+                "Dust and particulate accumulation detected by the EfficientNetB0 model. "
+                "Cleaning is recommended within 3–5 days. In dry Bangladesh conditions, "
+                "uncleaned dust can reduce energy harvest by 8% to 18%."
+            )
+            tip = (
+                "Best Practice: Clean panels in the early morning (before 8:00 AM) or after sunset "
+                "using a soft sponge, squeegee, and clean water. Avoid cleaning hot panels under peak sunlight."
+            )
+        else:
+            recommendation = (
+                "The panel surface appears clean and unobstructed. Photovoltaic cells are operating "
+                "at optimal optical transmission."
+            )
+            tip = (
+                "Routine Maintenance: Perform visual inspection once a month. Re-check after sandstorms, "
+                "heavy nearby construction, or extended dry seasons."
+            )
     else:
-        # Transparent Heuristic DEMO preview when weights are absent
-        # Lower variance or high particulate haze indicates potential dust in demo mode
+        # Fallback heuristic if models are not loaded
         classification = "Dusty" if (variance < 1400 or mean_brightness < 90) else "Clean"
         model_score = 0.82 if classification == "Dusty" else 0.88
-        model_status = "Model Not Connected (SolNet weights pending)"
+        model_status = "Model Not Connected (Heuristic Fallback)"
         is_demo = True
         explanation = (
-            "Demonstration Heuristic: The trained MobileNetV2 model weights ('mobilenetv2_dust.keras') "
-            "have not yet been placed in models/dust/. This output demonstrates the UI/API workflow only."
+            "Demonstration Heuristic: ML2 model checkpoints were not found in models/dust/. "
+            "Operating in fallback heuristic mode."
         )
-
-    if classification == "Dusty":
-        recommendation = (
-            "Dust and particulate accumulation detected. Cleaning recommended within 3–5 days. "
-            "Uncleaned dust in dry Bangladesh winter months can cause an 8% to 18% loss in solar energy harvest."
-        )
-        tip = (
-            "Best Practice: Clean panels in the early morning (before 8:00 AM) or after sunset using a soft sponge, "
-            "squeegee, and clean water. Avoid cleaning hot panels under direct sunlight to prevent thermal shock micro-cracks."
-        )
-    else:
-        recommendation = (
-            "The panel surface appears clean and unobstructed. Photovoltaic cells are operating at normal optical transmission."
-        )
-        tip = (
-            "Routine Maintenance: Perform visual inspection once a month. Re-check after sandstorms, heavy construction nearby, "
-            "or extended rainless periods."
-        )
+        recommendation = "Cleaning recommended based on demo heuristic."
+        tip = "Clean panels during cool morning hours."
 
     return DustPredictionResponse(
         filename=image_path.name,

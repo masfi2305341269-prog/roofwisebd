@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Mail, Lock, User as UserIcon, Phone, MapPin, UserPlus, AlertCircle, CheckCircle2, Sun } from 'lucide-react';
+import { Mail, Lock, User as UserIcon, Phone, MapPin, UserPlus, AlertCircle, CheckCircle2, Sun, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export const BANGLADESH_DISTRICTS = [
@@ -269,9 +269,21 @@ export const RegisterPage: React.FC = () => {
         {serverError && (
           <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 flex items-start space-x-3 text-rose-700 text-sm">
             <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
-            <div>
+            <div className="flex-1">
               <p className="font-semibold">Registration Issue</p>
               <p className="mt-0.5 text-xs text-rose-600">{serverError}</p>
+              {serverError.toLowerCase().includes('already') && (
+                <div className="mt-2 pt-2 border-t border-rose-200">
+                  <Link
+                    to="/login"
+                    state={{ email: email.trim().toLowerCase() }}
+                    className="inline-flex items-center text-xs font-bold text-rose-800 hover:text-rose-950 underline"
+                  >
+                    <span>Sign in with {email.trim().toLowerCase() || 'this email'}</span>
+                    <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
         )}

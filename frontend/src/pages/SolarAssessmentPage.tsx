@@ -80,6 +80,10 @@ export const SolarAssessmentPage: React.FC = () => {
   const [roofImageUrl, setRoofImageUrl] = useState<string | null>(null);
   const [roofPhotoUploading, setRoofPhotoUploading] = useState(false);
   const [roofPhotoMessage, setRoofPhotoMessage] = useState<string | null>(null);
+  const [buildingType, setBuildingType] = useState<string>('single family residential');
+  const [buildingHeight, setBuildingHeight] = useState<number>(12.0);
+  const [rooftopAnalysis, setRooftopAnalysis] = useState<any>(null);
+  const [analyzingRooftop, setAnalyzingRooftop] = useState<boolean>(false);
 
   const handleDivisionChange = (newDiv: string) => {
     setDivision(newDiv);
@@ -150,6 +154,31 @@ export const SolarAssessmentPage: React.FC = () => {
     if (customUsableArea && customUsableArea > 0) return customUsableArea;
     const ratio = roofType === 'tin_shed' ? 0.78 : roofType === 'tiled' ? 0.65 : 0.70;
     return Math.round(totalRoofArea * ratio);
+  };
+
+  const handleAnalyzeRooftop = async () => {
+    setAnalyzingRooftop(true);
+    setErrorMsg(null);
+    try {
+      const usableSqft = calculateAutoUsableArea();
+      const surfaceAreaSqm = Number((usableSqft * 0.092903).toFixed(2));
+      const res = await api.analyzeRooftop({
+        total_area_sqft: Number(totalRoofArea),
+        roof_type: roofType,
+        shading_condition: shadingCondition,
+        manual_usable_area_sqft: customUsableArea ? Number(customUsableArea) : undefined,
+        Surface_area: surfaceAreaSqm,
+        Assumed_building_type: buildingType,
+        Estimated_tilt: Number(tiltDegrees),
+        Estimated_building_height: Number(buildingHeight),
+        Estimated_capacity_factor: 1350.0,
+      });
+      setRooftopAnalysis(res);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Rooftop analysis failed.');
+    } finally {
+      setAnalyzingRooftop(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -692,6 +721,70 @@ export const SolarAssessmentPage: React.FC = () => {
                     placeholder="Leave empty to use automatic setback ratio"
                     className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600 text-sm"
                   />
+                </div>
+
+                {/* Building Type & Height for ML3 Potential Estimation */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Building Type (ML3 Classification)
+                  </label>
+                  <select
+                    value={buildingType}
+                    onChange={(e) => setBuildingType(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600 text-sm"
+                  >
+                    <option value="single family residential">Single Family Residential</option>
+                    <option value="multi-family residential">Multi-Family Residential</option>
+                    <option value="small commercial">Small Commercial</option>
+                    <option value="commercial">Commercial</option>
+                    <option value="industrial">Industrial</option>
+                    <option value="public">Public / Institutional</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Estimated Building Height (meters)
+                  </label>
+                  <input
+                    type="number"
+                    min={3}
+                    max={150}
+                    value={buildingHeight}
+                    onChange={(e) => setBuildingHeight(Math.max(3, parseFloat(e.target.value) || 12))}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-forest-600 text-sm"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <button
+                    type="button"
+                    onClick={handleAnalyzeRooftop}
+                    disabled={analyzingRooftop}
+                    className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-bold bg-forest-50 text-forest-800 border border-forest-200 hover:bg-forest-100 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Zap className="w-3.5 h-3.5 mr-1.5 text-solar-500" />
+                    {analyzingRooftop ? 'Estimating Rooftop Potential...' : 'Preview Rooftop Solar Potential (ML3)'}
+                  </button>
+
+                  {rooftopAnalysis && (
+                    <div className="mt-3 p-4 rounded-xl bg-forest-50/70 border border-forest-200 text-xs text-slate-700 space-y-1.5">
+                      <div className="flex justify-between items-center font-bold text-forest-900">
+                        <span>Rooftop Capacity & ML3 Potential</span>
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-white border border-forest-200">
+                          {rooftopAnalysis.ml3_model_status || 'Physics Layout'}
+                        </span>
+                      </div>
+                      <p>
+                        Max Capacity: <strong>{rooftopAnalysis.estimated_max_capacity_kwp} kWp</strong> (~{rooftopAnalysis.max_panel_count} panels)
+                      </p>
+                      {rooftopAnalysis.ml3_predicted_annual_kwh != null && (
+                        <p className="text-forest-900 font-semibold">
+                          ML3 Random Forest Potential: <strong>{rooftopAnalysis.ml3_predicted_annual_kwh.toLocaleString()} kWh/year</strong>
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Rooftop Site / Drone Photo Upload */}

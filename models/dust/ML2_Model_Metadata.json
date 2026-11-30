@@ -1,0 +1,53 @@
+{
+    "project": "RoofwiseBD",
+    "module": "ML2 Solar Panel Cleanliness Detection",
+    "soiling_model": {
+        "architecture": "EfficientNetB0",
+        "checkpoint": "ml2_final_best_model.pt",
+        "classes": {
+            "0": "Clean",
+            "1": "Dirty"
+        },
+        "threshold": 0.44,
+        "test_metrics": {
+            "accuracy": 0.9954,
+            "precision": 0.9907,
+            "recall": 1.0,
+            "f1_score": 0.9953,
+            "roc_auc": 1.0
+        }
+    },
+    "gatekeeper_model": {
+        "architecture": "MobileNetV2",
+        "checkpoint": "gatekeeper_mobilenet_v2.pt",
+        "classes": {
+            "0": "Non-Solar",
+            "1": "Solar"
+        },
+        "solar_threshold": 0.7,
+        "validation_accuracy": 1.0,
+        "validation_roc_auc": 1.0
+    },
+    "preprocessing": {
+        "image_size": [
+            224,
+            224
+        ],
+        "color_mode": "RGB",
+        "normalization_mean": [
+            0.485,
+            0.456,
+            0.406
+        ],
+        "normalization_std": [
+            0.229,
+            0.224,
+            0.225
+        ]
+    },
+    "limitations": [
+        "Metrics are based on the existing experimental image split.",
+        "Gatekeeper metrics are validation metrics, not independent test metrics.",
+        "Dirty classification does not estimate percentage of energy loss."
+    ]
+}

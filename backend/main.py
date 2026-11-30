@@ -1,7 +1,9 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
+from app.core.ml_models import load_all_models
 from app.api.v1.api import api_router
 from app.database.database import engine, Base
 
@@ -26,7 +28,13 @@ def _ensure_sqlite_email_verification_schema():
 
 _ensure_sqlite_email_verification_schema()
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    load_all_models()
+    yield
+
 app = FastAPI(
+    lifespan=lifespan,
     title=f"{settings.PROJECT_NAME} API",
     description=(
         "Backend REST API for RoofwiseBD — AI-Powered Rooftop Solar Assessment & Energy Recommendation "

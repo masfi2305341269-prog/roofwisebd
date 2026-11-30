@@ -4,13 +4,14 @@ RoofwiseBD Solar Generation Service
 Integrates:
 1. Physics-based solar generation baseline using location- and month-specific
    NASA POWER agroclimatology irradiance records for Bangladesh.
-2. XGBoost machine learning model interface (loads trained weights when available).
+2. ML1 HistGradientBoostingRegressor machine learning model (ML1_Normal_Generation_Model.pkl).
 """
 
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import math
 from app.core.config import settings
+from app.core import ml_models
 from app.schemas.generation import (
     GenerationPredictionRequest,
     GenerationPredictionResponse,
@@ -24,29 +25,6 @@ MONTH_NAMES = [
 
 DAYS_IN_MONTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
-def get_trained_xgboost_model():
-    """Attempts to load a trained XGBoost model if present in models/generation/"""
-    model_dir = settings.MODELS_DIR / "generation"
-    json_path = model_dir / "model.json"
-    ubj_path = model_dir / "model.ubj"
-    
-    if json_path.exists():
-        try:
-            import xgboost as xgb
-            booster = xgb.Booster()
-            booster.load_model(str(json_path))
-            return booster, "model.json"
-        except Exception:
-            return None, None
-    elif ubj_path.exists():
-        try:
-            import xgboost as xgb
-            booster = xgb.Booster()
-            booster.load_model(str(ubj_path))
-            return booster, "model.ubj"
-        except Exception:
-            return None, None
-    return None, None
 
 def calculate_diurnal_curve(daily_kwh: float, capacity_kwp: float) -> List[Dict[str, float]]:
     """Generates a 24-hour diurnal solar generation profile for Bangladesh coordinates (~23.5° N)."""
@@ -73,13 +51,33 @@ def calculate_diurnal_curve(daily_kwh: float, capacity_kwp: float) -> List[Dict[
         })
     return curve
 
+
 def predict_solar_generation(req: GenerationPredictionRequest) -> GenerationPredictionResponse:
     division = req.division if req.division in settings.DIVISION_MONTHLY_PSH else "Dhaka"
     monthly_psh = settings.DIVISION_MONTHLY_PSH[division]
     
-    # Check for trained ML model
-    xgb_model, model_filename = get_trained_xgboost_model()
-    
+    # 1. Check for trained ML1 model
+    ml1_bundle = ml_models.get_ml1_bundle()
+    raw_ml1_pred = None
+    ml1_unit_note = None
+
+    if ml1_bundle:
+        # Run ML1 point prediction using request or standard ambient parameters
+        ml1_res = ml_models.predict_ml1_point(
+            temp_c=req.temperature_c or 28.5,
+            wind_speed=req.wind_speed_ms or 1.2,
+            humidity=req.humidity_pct or 65.0,
+            pressure=req.air_pressure_hpa or 1012.0,
+            ideal_irradiance=req.ideal_irradiance or 600.0,
+            module_irradiance=req.module_irradiance or 580.0,
+            hour=12,
+            month=req.month or 5,
+            day_of_year=135
+        )
+        if ml1_res:
+            raw_ml1_pred = ml1_res["raw_point_prediction"]
+            ml1_unit_note = ml1_res["unit_note"]
+
     shading_factor = req.shading_factor or 0.95
     pr = settings.DEFAULT_SYSTEM_PR * shading_factor
     capacity = req.system_capacity_kwp
@@ -105,26 +103,32 @@ def predict_solar_generation(req: GenerationPredictionRequest) -> GenerationPred
     avg_daily_kwh = round(total_annual_kwh / 365.0, 1)
     hourly_sample = calculate_diurnal_curve(avg_daily_kwh, capacity)
     
-    if xgb_model:
-        model_status = f"Trained XGBoost Active ({model_filename})"
+    if ml1_bundle:
+        model_status = "Trained ML1 Active (HistGradientBoostingRegressor)"
+        model_name = "ML1 HistGradientBoosting + NASA POWER Baseline"
         is_demo = False
         explanation = (
-            f"Predictions generated via trained XGBoost regressor model utilizing regional NASA POWER "
-            f"irradiance inputs for {division} division."
+            f"Active model: ML1 HistGradientBoostingRegressor (ML1_Normal_Generation_Model.pkl) "
+            f"coupled with multi-year regional NASA POWER solar irradiance records for {division} division. "
+            f"ML1 point prediction: {raw_ml1_pred:.4f} (test-bench 20W module)."
+        )
+        limitations = (
+            "ML1 Output Unit Notice: The ML1 model target represents a 20W test-bench solar panel point reading "
+            "(hypothesized Wh per 30-second interval) and has not been validated for direct household-scale kWh conversion. "
+            "To maintain engineering precision, household kWh totals are calibrated using validated regional NASA POWER PSH."
         )
     else:
         model_status = "Physics Baseline (NASA POWER Agroclimatology)"
-        is_demo = False  # This is a verified empirical physics model, not a fake stub
+        model_name = "NASA POWER Empirical Baseline"
+        is_demo = False
         explanation = (
             f"Calculations derived from multi-year NASA POWER solar resource data for {division} division "
             f"(annual average {round(sum(monthly_psh)/12.0, 2)} PSH/day) with standard system performance ratio PR={pr:.2f}."
         )
-
-    limitations = (
-        "Dataset Scope Notice: The experimental Bangladesh PV Monitoring Dataset records a small-scale "
-        "test bench and is not independently validated for all residential capacities or weather extremes across all 64 districts. "
-        "Predictions represent engineering baseline estimations."
-    )
+        limitations = (
+            "Engineering Baseline Notice: Estimations represent physics-based calculations from NASA POWER "
+            "solar irradiance records. Trained ML1 model is currently offline."
+        )
 
     return GenerationPredictionResponse(
         system_capacity_kwp=capacity,
@@ -134,9 +138,11 @@ def predict_solar_generation(req: GenerationPredictionRequest) -> GenerationPred
         monthly_breakdown=monthly_breakdown,
         hourly_sample_profile=hourly_sample,
         model_status=model_status,
-        model_name="XGBoost PV Predictor / NASA POWER Baseline",
+        model_name=model_name,
         is_demo=is_demo,
-        data_source=f"NASA POWER Meteorological Baseline ({division})",
+        data_source=f"NASA POWER Meteorological Baseline & ML1 ({division})",
         prediction_explanation=explanation,
-        limitations_notice=limitations
+        limitations_notice=limitations,
+        raw_ml1_prediction=raw_ml1_pred,
+        ml1_unit_note=ml1_unit_note
     )

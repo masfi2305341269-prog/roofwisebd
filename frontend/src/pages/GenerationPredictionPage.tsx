@@ -80,7 +80,7 @@ export const GenerationPredictionPage: React.FC = () => {
           <div>
             <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-forest-100 text-forest-900 text-xs font-semibold mb-2">
               <Cpu className="w-4 h-4 text-solar-500" />
-              <span>Machine Learning 1 — XGBoost PV Architecture</span>
+              <span>Machine Learning 1 — HistGradientBoostingRegressor</span>
             </div>
             <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
               Solar Electricity Generation Prediction
@@ -218,6 +218,12 @@ export const GenerationPredictionPage: React.FC = () => {
                 </div>
                 <p className="text-sm font-bold text-slate-900">{result.model_status}</p>
                 <p className="text-xs text-slate-500 mt-1">{result.data_source}</p>
+                {result.raw_ml1_prediction != null && (
+                  <p className="text-[11px] text-forest-800 bg-forest-50 border border-forest-200 rounded px-2 py-1 mt-2 font-medium">
+                    Test-bench ML1 point output: <strong>{result.raw_ml1_prediction}</strong>{' '}
+                    <span className="text-slate-500">(20W ref module, unscaled)</span>
+                  </p>
+                )}
               </div>
             </div>
 

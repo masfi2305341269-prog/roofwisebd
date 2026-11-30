@@ -35,13 +35,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   /**
    * Load profile from FastAPI using the current Supabase session token.
-   * Returns null if the profile isn't provisioned yet (409/404).
+   * If initial fetch fails, attempts profile provisioning before returning null.
    */
   const loadSupabaseProfile = useCallback(async (): Promise<User | null> => {
     try {
       return await api.getMe();
     } catch {
-      return null;
+      try {
+        return await api.provisionProfile();
+      } catch {
+        return null;
+      }
     }
   }, []);
 
@@ -143,9 +147,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(profile);
       return profile;
     } catch {
-      // Profile not yet provisioned — caller (e.g. AuthCallbackPage) will handle it
-      setUser(null);
-      throw new Error('PROFILE_NOT_PROVISIONED');
+      // If getMe failed (e.g. newly confirmed user), attempt provisioning in-situ
+      try {
+        const provisioned = await api.provisionProfile();
+        setUser(provisioned);
+        return provisioned;
+      } catch (provErr: any) {
+        if (provErr.message?.includes('already exists') || provErr.message?.includes('409')) {
+          // Profile needs explicit password linking via AuthCallbackPage
+          setUser(null);
+          throw new Error('PROFILE_NOT_PROVISIONED');
+        }
+        setUser(null);
+        throw new Error(provErr.message || 'Failed to initialize user profile.');
+      }
     }
   };
 

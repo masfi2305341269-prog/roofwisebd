@@ -173,13 +173,32 @@ export const AuthCallbackPage: React.FC = () => {
                 <p className="text-xs text-rose-600 mt-0.5">{errorMsg}</p>
               </div>
             </div>
-            <div className="text-center">
+            <div className="flex flex-col items-center gap-3">
               <button
-                onClick={() => navigate('/register')}
+                onClick={() => navigate('/login')}
                 className="text-sm font-bold text-forest-700 hover:underline"
               >
-                Back to Register
+                Sign in to your account
               </button>
+              <p className="text-xs text-slate-400">
+                If your confirmation link expired,{' '}
+                <button
+                  onClick={() => navigate('/login')}
+                  className="font-semibold text-slate-600 hover:underline"
+                >
+                  sign in
+                </button>
+                {' '}— we'll prompt you to resend it.
+              </p>
+              <p className="text-xs text-slate-400">
+                Don't have an account?{' '}
+                <button
+                  onClick={() => navigate('/register')}
+                  className="font-semibold text-slate-600 hover:underline"
+                >
+                  Create one
+                </button>
+              </p>
             </div>
           </div>
         )}

@@ -2,11 +2,12 @@
 RoofwiseBD Rooftop Analysis Service
 -----------------------------------
 Calculates usable rooftop area, layout constraints, shading derating factors,
-and installable DC capacity for residential buildings in Bangladesh.
+installable DC capacity, and ML3 Random Forest annual energy potential for Bangladesh.
 """
 
 from typing import Dict, Any, Optional
 from app.core.config import settings
+from app.core import ml_models
 from app.schemas.rooftop import RooftopAnalysisRequest, RooftopAnalysisResponse
 
 SHADING_DERATE_FACTORS = {
@@ -21,6 +22,7 @@ ROOF_USABLE_RATIOS = {
     "tin_shed": 0.78,       # Sloped tin roof allows higher contiguous coverage
     "tiled": 0.65           # Steeper pitch and weight limitations
 }
+
 
 def analyze_rooftop_potential(req: RooftopAnalysisRequest) -> RooftopAnalysisResponse:
     total_area = req.total_area_sqft
@@ -49,11 +51,44 @@ def analyze_rooftop_potential(req: RooftopAnalysisRequest) -> RooftopAnalysisRes
     
     estimated_kwp = round((max_panels * panel_wattage) / 1000.0, 2)
 
+    # 4. ML3 Random Forest Rooftop Solar Potential
+    # Convert sqft to sq meters if Surface_area is not explicitly provided (1 sqft = 0.092903 sqm)
+    surface_area_sqm = req.Surface_area if req.Surface_area is not None else round(usable_area * 0.092903, 2)
+    building_type = req.Assumed_building_type or "single family residential"
+    tilt = req.Estimated_tilt if req.Estimated_tilt is not None else 23.0
+    building_height = req.Estimated_building_height if req.Estimated_building_height is not None else 12.0
+    capacity_factor = req.Estimated_capacity_factor if req.Estimated_capacity_factor is not None else 1350.0
+
+    ml3_res = ml_models.predict_ml3_rooftop(
+        surface_area=surface_area_sqm,
+        building_type=building_type,
+        tilt=tilt,
+        building_height=building_height,
+        capacity_factor=capacity_factor
+    )
+
+    if ml3_res:
+        ml3_predicted_annual_kwh = ml3_res["predicted_energy_potential_kwh_per_year"]
+        ml3_model_status = "Trained ML3 Active (Random Forest Regressor)"
+        ml3_feature_inputs = ml3_res["feature_inputs"]
+    else:
+        ml3_predicted_annual_kwh = None
+        ml3_model_status = "Model Pending Download (best_ml3_rf.joblib not in models/rooftop/)"
+        ml3_feature_inputs = {
+            "Surface_area_sqm": surface_area_sqm,
+            "Assumed_building_type": building_type,
+            "Estimated_tilt_deg": tilt,
+            "Estimated_building_height_m": building_height,
+            "Estimated_capacity_factor": capacity_factor
+        }
+
     note = (
         f"Calculated {usable_area} sq ft usable area ({int(usable_ratio * 100)}% of gross). "
         f"Accommodates up to ~{max_panels} monocrystalline panels ({panel_wattage}W each) "
         f"with south-facing orientation and tilt clearance."
     )
+    if ml3_predicted_annual_kwh is not None:
+        note += f" ML3 Random Forest predicts {ml3_predicted_annual_kwh:,.1f} kWh/year potential."
 
     return RooftopAnalysisResponse(
         total_area_sqft=total_area,
@@ -66,5 +101,8 @@ def analyze_rooftop_potential(req: RooftopAnalysisRequest) -> RooftopAnalysisRes
         max_panel_count=max_panels,
         panel_specification=f"{panel_wattage}Wp Monocrystalline PERC (~{panel_area} sq ft/panel)",
         structural_disclaimer=settings.STRUCTURAL_DISCLAIMER,
-        recommendation_note=note
+        recommendation_note=note,
+        ml3_predicted_annual_kwh=ml3_predicted_annual_kwh,
+        ml3_model_status=ml3_model_status,
+        ml3_feature_inputs=ml3_feature_inputs
     )

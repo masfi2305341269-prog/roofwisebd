@@ -19,56 +19,76 @@ def inspect_system_status() -> SystemStatusResponse:
     models_dir = settings.MODELS_DIR
     data_dir = settings.DATA_DIR / "raw"
     
-    # 1. Inspect ML 1: Solar Generation (XGBoost)
+    # 1. Inspect ML 1: Solar Generation (HistGradientBoostingRegressor)
     gen_dir = models_dir / "generation"
-    gen_file_json = gen_dir / "model.json"
-    gen_file_ubj = gen_dir / "model.ubj"
-    gen_found = gen_file_json.exists() or gen_file_ubj.exists()
-    gen_weights_path = str(gen_file_json if gen_file_json.exists() else gen_file_ubj) if gen_found else None
+    gen_file_pkl = gen_dir / "ML1_Normal_Generation_Model.pkl"
+    gen_found = gen_file_pkl.exists()
+    gen_weights_path = str(gen_file_pkl) if gen_found else None
     
     model_gen = ModelRegistryItem(
         id="ml-1-generation",
-        name="Solar Electricity Generation Predictor",
-        target_task="Predict hourly/daily solar generation in kWh",
-        algorithm="XGBoost Regressor / NASA POWER Physics Baseline",
-        framework="XGBoost 2.0+ / Scikit-learn",
+        name="Solar Electricity Generation Predictor (ML1)",
+        target_task="Predict reference solar panel energy point (unscaled; NASA POWER used for kWh)",
+        algorithm="HistGradientBoostingRegressor + NASA POWER Baseline",
+        framework="Scikit-learn / Joblib",
         status="active_trained" if gen_found else "physics_baseline_active",
-        model_file_expected="models/generation/model.json or model.ubj",
+        model_file_expected="models/generation/ML1_Normal_Generation_Model.pkl",
         model_file_found=gen_found,
         weights_path=gen_weights_path,
         input_features_planned=[
-            "GHI_irradiance_wm2",
-            "ambient_temp_c",
-            "relative_humidity_pct",
-            "wind_speed_ms",
-            "hour_sin", "hour_cos",
-            "month_sin", "month_cos",
-            "capacity_kwp"
+            "Clean Temperature", "Wind Speed", "Humidity", "Air Pressure",
+            "Ideal_Irradiance", "Clean_Module_Irradiance", "Hour", "Month", "DayOfYear"
         ],
-        academic_scope="Experimental PV monitoring benchmark with NASA POWER multi-year validation",
-        limitations="Trained on experimental PV rig; not verified across all Bangladesh microclimates"
+        academic_scope="Experimental PV monitoring benchmark (20W module) with NASA POWER validation",
+        limitations="Target represents 30-sec interval test-bench reading; not scaled directly to household kWh"
     )
 
-    # 2. Inspect ML 2: Solar Dust Classifier (MobileNetV2)
+    # 2. Inspect ML 2: Solar Dust Classifier (Gatekeeper MobileNetV2 + EfficientNetB0)
     dust_dir = models_dir / "dust"
-    dust_file_keras = dust_dir / "mobilenetv2_dust.keras"
-    dust_file_h5 = dust_dir / "model.h5"
-    dust_found = dust_file_keras.exists() or dust_file_h5.exists()
-    dust_weights_path = str(dust_file_keras if dust_file_keras.exists() else dust_file_h5) if dust_found else None
+    dust_gate_pt = dust_dir / "gatekeeper_mobilenet_v2.pt"
+    dust_eff_pt = dust_dir / "ml2_final_best_model.pt"
+    dust_found = dust_eff_pt.exists()
+    dust_weights_path = str(dust_eff_pt) if dust_found else None
 
     model_dust = ModelRegistryItem(
         id="ml-2-dust",
-        name="Solar Panel Dust & Soiling Classifier",
-        target_task="Classify panel cleanliness as Clean or Dusty from camera images",
-        algorithm="MobileNetV2 (Transfer Learning)",
-        framework="TensorFlow / Keras 2.15+",
+        name="Solar Panel Inspection & Dust Classifier (ML2)",
+        target_task="Two-stage: Verify solar panel (Gatekeeper), then classify Clean vs Dusty",
+        algorithm="MobileNetV2 Gatekeeper + EfficientNetB0 Soiling Classifier",
+        framework="PyTorch / Torchvision",
         status="active_trained" if dust_found else "not_connected",
-        model_file_expected="models/dust/mobilenetv2_dust.keras or model.h5",
+        model_file_expected="models/dust/ml2_final_best_model.pt & gatekeeper_mobilenet_v2.pt",
         model_file_found=dust_found,
         weights_path=dust_weights_path,
-        input_features_planned=["224x224x3 RGB image tensor"],
-        academic_scope="SolNet Clean & Dusty Solar Panel Image Dataset (Classification only)",
-        limitations="Performs whole-image condition classification; does not perform pixel-level dust segmentation"
+        input_features_planned=["224x224x3 RGB normalized image tensor"],
+        academic_scope="SolNet Clean & Dusty Solar Panel Image Dataset + Non-Solar Gatekeeper",
+        limitations="Performs whole-image condition classification; does not estimate percentage energy loss"
+    )
+
+    # 3. Inspect ML 3: Rooftop Solar Potential (Random Forest)
+    roof_dir = models_dir / "rooftop"
+    roof_rf_joblib = roof_dir / "best_ml3_rf.joblib"
+    roof_cols_joblib = roof_dir / "ml3_feature_cols.joblib"
+    roof_found = roof_rf_joblib.exists() and roof_cols_joblib.exists()
+    roof_weights_path = str(roof_rf_joblib) if roof_found else None
+
+    model_roof = ModelRegistryItem(
+        id="ml-3-rooftop",
+        name="Rooftop Solar Potential Estimator (ML3)",
+        target_task="Predict annual rooftop solar energy potential (kWh/year)",
+        algorithm="RandomForestRegressor (120 estimators, max_depth=18)",
+        framework="Scikit-learn / Joblib",
+        status="active_trained" if roof_found else "not_connected",
+        model_file_expected="models/rooftop/best_ml3_rf.joblib & ml3_feature_cols.joblib",
+        model_file_found=roof_found,
+        weights_path=roof_weights_path,
+        input_features_planned=[
+            "Surface_area", "Assumed_building_type", "Estimated_tilt",
+            "Estimated_building_height", "Estimated_capacity_factor",
+            "area_x_cf", "tilt_x_cf", "height_per_area"
+        ],
+        academic_scope="Dhaka City Center & Greater Region Rooftop GIS Solar Potential (632k+ buildings)",
+        limitations="Trained on urban Dhaka GIS rooftop attributes"
     )
 
     # 3. Inspect Datasets in data/raw/
@@ -141,7 +161,7 @@ def inspect_system_status() -> SystemStatusResponse:
         python_runtime=f"Python {sys.version.split()[0]}",
         berc_tariff_schedule=BERC_TARIFF_SCHEDULES[ACTIVE_SCHEDULE_KEY]["version"],
         sreda_guideline_active="SREDA Net Metering Guideline 2025",
-        models=[model_gen, model_dust],
+        models=[model_gen, model_dust, model_roof],
         datasets=datasets,
         overall_readiness=overall
     )

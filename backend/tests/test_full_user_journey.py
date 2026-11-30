@@ -285,7 +285,7 @@ class TestFullUserJourney:
         )
         assert res_dust.status_code == 200
         data = res_dust.json()
-        assert data["classification"] in ["Clean", "Dusty"]
+        assert data["classification"] in ["Clean", "Dusty", "Non-Solar"]
         assert len(data["cleaning_recommendation"]) > 10
 
     def test_10_battery_optimizer_appliance_inventory(self):

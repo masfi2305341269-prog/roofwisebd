@@ -64,7 +64,7 @@ class Settings(BaseModel):
     #                       attempts by RATE_LIMIT_ESTIMATED_WORKERS to prevent multi-worker multiplier attacks.
     #   "fail_closed"     — Rejects/throttles sensitive requests immediately when Redis is unreachable.
     #   "fallback_memory" — Falls back to unscaled worker-local in-memory rate limiting.
-    RATE_LIMIT_FAILURE_POLICY: str = os.getenv("RATE_LIMIT_FAILURE_POLICY", "strict_quota")
+    RATE_LIMIT_FAILURE_POLICY: str = os.getenv("RATE_LIMIT_FAILURE_POLICY", "fallback_memory")
     RATE_LIMIT_ESTIMATED_WORKERS: int = int(os.getenv("RATE_LIMIT_ESTIMATED_WORKERS", "4"))
 
     

@@ -278,6 +278,11 @@ export const api = {
     shading_condition: string;
     manual_usable_area_sqft?: number;
     panel_wattage_wp?: number;
+    Surface_area?: number;
+    Assumed_building_type?: string;
+    Estimated_tilt?: number;
+    Estimated_building_height?: number;
+    Estimated_capacity_factor?: number;
   }) {
     const res = await secureFetch(`${API_BASE}/rooftop/analyze`, {
       method: 'POST',

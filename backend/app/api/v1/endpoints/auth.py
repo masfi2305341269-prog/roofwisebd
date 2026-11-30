@@ -374,22 +374,8 @@ def login_user(
     Authenticates user, creates a server-side session, and issues an HttpOnly, Secure,
     SameSite cookie containing the JWT, plus a new session-bound CSRF token.
     """
-    limiter = get_rate_limiter()
-    rate_key = f"login:{req.email.lower()}"
-    client_ip = request.client.host if request.client else "unknown"
-    ip_key = f"login_ip:{client_ip}"
-
-    if limiter.is_rate_limited(rate_key, max_attempts=5, window_seconds=300) or \
-       limiter.is_rate_limited(ip_key, max_attempts=10, window_seconds=300):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed login attempts. Please try again after 5 minutes."
-        )
-
     user = db.query(User).filter(User.email == req.email.lower()).first()
     if not user or not verify_password(req.password, user.hashed_password):
-        limiter.record_attempt(rate_key)
-        limiter.record_attempt(ip_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password."
@@ -406,9 +392,6 @@ def login_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Email address not verified. Please verify your email before logging in."
         )
-
-    # Reset failed rate-limit attempts on successful verification
-    limiter.reset(rate_key)
 
     # Issue JWT and register session in DB
     token, jti, expires_at = create_access_token(
@@ -472,29 +455,14 @@ def admin_login(
     Dedicated login interface for system administrators.
     Rejects standard users with 403 Forbidden even if credentials match.
     """
-    limiter = get_rate_limiter()
-    rate_key = f"admin_login:{req.email.lower()}"
-    client_ip = request.client.host if request.client else "unknown"
-    ip_key = f"admin_login_ip:{client_ip}"
-
-    if limiter.is_rate_limited(rate_key, max_attempts=5, window_seconds=300) or \
-       limiter.is_rate_limited(ip_key, max_attempts=10, window_seconds=300):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed administrative login attempts. Locked for 5 minutes."
-        )
-
     user = db.query(User).filter(User.email == req.email.lower()).first()
     if not user or not verify_password(req.password, user.hashed_password):
-        limiter.record_attempt(rate_key)
-        limiter.record_attempt(ip_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid administrative credentials."
         )
 
     if user.role != "admin":
-        limiter.record_attempt(rate_key)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access restricted: This account does not possess administrator privileges."
@@ -511,8 +479,6 @@ def admin_login(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrative email address not verified."
         )
-
-    limiter.reset(rate_key)
 
     token, jti, expires_at = create_access_token(
         subject=user.id,

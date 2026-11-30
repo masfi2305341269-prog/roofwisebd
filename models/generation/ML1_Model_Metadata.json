@@ -1,0 +1,28 @@
+{
+    "model_name": "ML1_Normal_Generation_Model",
+    "algorithm": "HistGradientBoostingRegressor",
+    "features": [
+        "Clean Temperature",
+        "Wind Speed",
+        "Humidity",
+        "Air Pressure",
+        "Ideal_Irradiance",
+        "Clean_Module_Irradiance",
+        "Hour",
+        "Month",
+        "DayOfYear"
+    ],
+    "target": "Clean_Panel_Point_Energy",
+    "target_unit": "Not officially confirmed; Wh per 30-second interval is a working hypothesis",
+    "dataset_interval_seconds": 30,
+    "reference_panel_rating_watt": 20,
+    "training_scope": "Normal-range records only",
+    "spike_threshold": 0.16535861131304821,
+    "evaluation": {
+        "MAE": 0.007918127462612909,
+        "MSE": 0.00016470502133963843,
+        "RMSE": 0.012833745413543094,
+        "R2": 0.9059475476717386
+    },
+    "household_scaling_validated": false
+}

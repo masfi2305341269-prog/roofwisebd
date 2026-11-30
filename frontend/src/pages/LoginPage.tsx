@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, LogIn, AlertCircle, CheckCircle2, Sun, ArrowRight } from 'lucide-react';
+import { Mail, Lock, LogIn, AlertCircle, CheckCircle2, Sun, ArrowRight, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export const LoginPage: React.FC = () => {
@@ -10,14 +10,36 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [resendingConfirmation, setResendingConfirmation] = useState(false);
+  const [resendSuccess, setResendSuccess] = useState(false);
 
-  const { login, authMode } = useAuth();
+  const { login, resendVerification, authMode } = useAuth();
   const navigate = useNavigate();
 
   const isVerifiedBanner = (location.state as any)?.verified;
 
   // Redirect destination after login (e.g. back to assessment or dashboard)
   const from = (location.state as any)?.from?.pathname || '/dashboard';
+
+  // Track whether the error is an unconfirmed-email error (Supabase mode)
+  const isUnconfirmedEmail = authMode === 'supabase' && error?.toLowerCase().includes('confirmed');
+
+  const handleResendConfirmation = async () => {
+    if (!email.trim()) {
+      setError('Enter your email address above, then click resend.');
+      return;
+    }
+    setResendingConfirmation(true);
+    try {
+      await resendVerification({ email: email.trim().toLowerCase() });
+      setResendSuccess(true);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message || 'Failed to resend confirmation email.');
+    } finally {
+      setResendingConfirmation(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,6 +86,16 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
+        {resendSuccess && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 flex items-start space-x-3 text-emerald-800 text-sm animate-fade-in">
+            <CheckCircle2 className="w-5 h-5 flex-shrink-0 mt-0.5 text-emerald-600" />
+            <div>
+              <p className="font-semibold">Confirmation email resent!</p>
+              <p className="mt-0.5 text-xs text-emerald-700">Check your inbox and click the link to activate your account.</p>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 flex items-start space-x-3 text-rose-700 text-sm animate-fade-in">
             <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
@@ -83,18 +115,25 @@ export const LoginPage: React.FC = () => {
                   </Link>
                 </div>
               )}
-              {/* Supabase mode: remind user to check their inbox */}
-              {error.toLowerCase().includes('confirmed') && authMode === 'supabase' && (
-                <div className="mt-2 pt-2 border-t border-rose-200">
+              {/* Supabase mode: resend confirmation — do NOT send to /register */}
+              {isUnconfirmedEmail && (
+                <div className="mt-2 pt-2 border-t border-rose-200 space-y-1.5">
                   <p className="text-xs text-rose-700">
-                    Check your email inbox for the confirmation link, or{' '}
-                    <Link
-                      to="/register"
-                      className="font-bold underline hover:text-rose-900"
-                    >
-                      register again
-                    </Link>{' '}to resend it.
+                    Check your inbox for the confirmation link.
                   </p>
+                  <button
+                    type="button"
+                    onClick={handleResendConfirmation}
+                    disabled={resendingConfirmation}
+                    className="inline-flex items-center text-xs font-bold text-rose-800 hover:text-rose-950 underline disabled:opacity-50"
+                  >
+                    {resendingConfirmation ? (
+                      <div className="w-3 h-3 border border-rose-700 border-t-transparent rounded-full animate-spin mr-1" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5 mr-1" />
+                    )}
+                    Resend confirmation email
+                  </button>
                 </div>
               )}
             </div>

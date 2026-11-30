@@ -105,13 +105,15 @@ export interface GenerationPredictionResponse {
   data_source: string;
   prediction_explanation: string;
   limitations_notice: string;
+  raw_ml1_prediction?: number | null;
+  ml1_unit_note?: string | null;
 }
 
 export interface DustPredictionResponse {
   filename: string;
   image_width: number;
   image_height: number;
-  classification: 'Clean' | 'Dusty' | 'Indeterminate';
+  classification: 'Clean' | 'Dusty' | 'Non-Solar' | 'Indeterminate';
   model_score: number | null;
   model_status: string;
   cleaning_recommendation: string;

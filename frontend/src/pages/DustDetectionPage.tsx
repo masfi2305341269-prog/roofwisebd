@@ -62,7 +62,7 @@ export const DustDetectionPage: React.FC = () => {
           <div>
             <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-forest-100 text-forest-900 text-xs font-semibold mb-2">
               <Cpu className="w-4 h-4 text-solar-500" />
-              <span>Machine Learning 2 — MobileNetV2 Architecture</span>
+              <span>Machine Learning 2 — Gatekeeper + EfficientNetB0</span>
             </div>
             <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
               Solar Panel Dust Detection AI
@@ -163,7 +163,9 @@ export const DustDetectionPage: React.FC = () => {
                   <span>Surface Status:</span>
                   <span
                     className={
-                      result.classification === 'Dusty'
+                      result.classification === 'Non-Solar'
+                        ? 'text-rose-600'
+                        : result.classification === 'Dusty'
                         ? 'text-amber-600'
                         : 'text-emerald-700'
                     }
@@ -201,26 +203,28 @@ export const DustDetectionPage: React.FC = () => {
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 col-span-2 sm:col-span-1">
                 <span className="text-xs text-slate-500 font-medium">Architecture</span>
-                <p className="text-sm font-bold text-forest-900 mt-2">MobileNetV2</p>
-                <span className="text-[11px] text-slate-500">SolNet Classification</span>
+                <p className="text-sm font-bold text-forest-900 mt-2">EfficientNetB0 + Gatekeeper</p>
+                <span className="text-[11px] text-slate-500">Two-stage PyTorch Pipeline</span>
               </div>
             </div>
 
             {/* Cleaning Advisory Box */}
             <div
               className={`p-5 rounded-xl border text-sm leading-relaxed space-y-2 ${
-                result.classification === 'Dusty'
+                result.classification === 'Non-Solar'
+                  ? 'bg-rose-50 border-rose-200 text-rose-950'
+                  : result.classification === 'Dusty'
                   ? 'bg-amber-50 border-amber-200 text-amber-950'
                   : 'bg-emerald-50 border-emerald-200 text-emerald-950'
               }`}
             >
               <div className="flex items-center space-x-2 font-bold">
                 <Droplets className="w-5 h-5 text-forest-700" />
-                <span>Maintenance Recommendation</span>
+                <span>{result.classification === 'Non-Solar' ? 'Image Verification Notice' : 'Maintenance Recommendation'}</span>
               </div>
               <p>{result.cleaning_recommendation}</p>
               <p className="text-xs opacity-90 border-t border-slate-200/40 pt-2">
-                <strong>Cleaning Protocol:</strong> {result.maintenance_tip}
+                <strong>{result.classification === 'Non-Solar' ? 'Upload Guidance:' : 'Cleaning Protocol:'}</strong> {result.maintenance_tip}
               </p>
             </div>
           </div>
@@ -233,13 +237,13 @@ export const DustDetectionPage: React.FC = () => {
             <span>Academic Specification & Technical Scope</span>
           </div>
           <p className="leading-relaxed">
-            RoofwiseBD's dust detection subsystem utilizes a <strong>MobileNetV2</strong> transfer learning
-            pipeline designed for binary classification (Clean vs Dusty). It classifies overall module surface
-            cleanliness from uploaded field photos and does not perform pixel-level semantic segmentation.
+            RoofwiseBD's panel inspection subsystem runs a two-stage PyTorch pipeline: first verifying
+            solar module authenticity via a <strong>MobileNetV2</strong> gatekeeper (<code>gatekeeper_mobilenet_v2.pt</code>),
+            then classifying Clean vs Dusty surfaces using <strong>EfficientNetB0</strong> (<code>ml2_final_best_model.pt</code>).
           </p>
           <p>
-            When trained model weights (<code>mobilenetv2_dust.keras</code>) are absent from <code>models/dust/</code>,
-            the service operates in transparent heuristic mode, clearly identified by the DEMO badge.
+            Images are preprocessed to 224×224 RGB normalized tensors. The pipeline performs whole-image
+            condition classification and does not perform pixel-level semantic segmentation.
           </p>
         </div>
       </div>

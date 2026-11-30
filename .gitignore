@@ -35,11 +35,15 @@ data/raw/dhaka_rooftop/shp/*.zip
 data/raw/dhaka_rooftop/shp/*.shp
 data/dataset_audit_report.json
 
-# Trained Large Model Weights
+# Trained Large Model Weights (binary blobs — store externally, not in Git)
 models/generation/*.ubj
 models/generation/*.bin
+models/generation/*.pkl
 models/dust/*.keras
 models/dust/*.h5
+models/dust/*.pt
+models/rooftop/*.joblib
+backend/models/
 
 # SQLite Database
 *.db

@@ -26,7 +26,7 @@ import {
   AreaChart
 } from 'recharts';
 import { api } from '../services/api';
-import { GenerationPredictionResponse } from '../types';
+import { GenerationPredictionResponse, ModelRegistryItem } from '../types';
 import { ModelStatusBadge } from '../components/common/ModelStatusBadge';
 import { DemoBadge } from '../components/common/DemoBadge';
 
@@ -49,6 +49,59 @@ export const GenerationPredictionPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [result, setResult] = useState<GenerationPredictionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [modelStatusLoading, setModelStatusLoading] = useState<boolean>(true);
+  const [ml1Registry, setMl1Registry] = useState<ModelRegistryItem | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const checkMl1Status = async () => {
+      setModelStatusLoading(true);
+      try {
+        const res = await api.getModelsStatus();
+        if (!isMounted) return;
+        const ml1 =
+          res.models?.find((m: ModelRegistryItem) => m.id === 'ml-1-generation') ?? null;
+        setMl1Registry(ml1);
+      } catch {
+        if (!isMounted) return;
+        setMl1Registry(null);
+      } finally {
+        if (isMounted) {
+          setModelStatusLoading(false);
+        }
+      }
+    };
+    checkMl1Status();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const isMl1TrainedActive = ml1Registry
+    ? ml1Registry.status === 'active_trained' && ml1Registry.model_file_found === true
+    : Boolean(result && /\btrained\b.*\bactive\b/i.test(result.model_status));
+
+  const renderHeaderStatusBadge = () => {
+    if (modelStatusLoading || (!ml1Registry && !result && loading)) {
+      return <ModelStatusBadge status="" loading label="Checking Model Status..." />;
+    }
+    if (isMl1TrainedActive) {
+      return (
+        <ModelStatusBadge
+          status={ml1Registry?.status || result?.model_status || 'active_trained'}
+          isTrained={true}
+          label="Trained ML1 Active"
+        />
+      );
+    }
+    return (
+      <ModelStatusBadge
+        status="unavailable"
+        isTrained={false}
+        label="Model Weights Pending"
+      />
+    );
+  };
 
   const fetchPrediction = async () => {
     setLoading(true);
@@ -91,7 +144,7 @@ export const GenerationPredictionPage: React.FC = () => {
           </div>
 
           <div className="flex items-center space-x-3">
-            {result && <ModelStatusBadge status={result.model_status} />}
+            {renderHeaderStatusBadge()}
           </div>
         </div>
 

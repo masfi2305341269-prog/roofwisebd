@@ -182,6 +182,13 @@ def load_ml2_models():
         import torch.nn as nn
         from torchvision import models, transforms
 
+        # Cap PyTorch CPU threads to minimize per-thread MKL/OMP RSS spikes on 512 MB Render Free
+        try:
+            torch.set_num_threads(1)
+            torch.set_num_interop_threads(1)
+        except RuntimeError:
+            pass
+
         device = torch.device("cpu")
 
         _ML2_EVAL_TRANSFORM = transforms.Compose([
@@ -253,7 +260,7 @@ def predict_ml2_panel(image_path: Path) -> Optional[Dict[str, Any]]:
         import torch
         with Image.open(image_path) as im:
             if im.size[0] > 1024 or im.size[1] > 1024:
-                im.thumbnail((1024, 1024))
+                im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
             im_rgb = im.convert("RGB")
             width, height = im_rgb.size
             img_tensor = _ML2_EVAL_TRANSFORM(im_rgb).unsqueeze(0)

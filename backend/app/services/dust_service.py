@@ -14,17 +14,10 @@ from app.schemas.dust import DustPredictionResponse
 
 
 def analyze_panel_image(image_path: Path) -> DustPredictionResponse:
-    # 1. Inspect image dimensions and apply safe thumbnailing
+    # 1. Inspect image dimensions cleanly without allocating unnecessary full-frame stats
     try:
         with Image.open(image_path) as im:
             width, height = im.size
-            # Pre-scale if dimensions exceed 1024px to prevent memory spike on high-res camera photos
-            if width > 1024 or height > 1024:
-                im.thumbnail((1024, 1024))
-            im_rgb = im.convert("RGB")
-            stat = ImageStat.Stat(im_rgb)
-            mean_brightness = sum(stat.mean) / 3.0
-            variance = sum(stat.var) / 3.0
     except Exception as e:
         raise ValueError(f"Unable to read image file: {str(e)}")
 
@@ -68,6 +61,12 @@ def analyze_panel_image(image_path: Path) -> DustPredictionResponse:
             )
     else:
         # Fallback heuristic if models are not loaded
+        with Image.open(image_path) as im:
+            if im.size[0] > 1024 or im.size[1] > 1024:
+                im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+            stat = ImageStat.Stat(im.convert("RGB"))
+            mean_brightness = sum(stat.mean) / 3.0
+            variance = sum(stat.var) / 3.0
         classification = "Dusty" if (variance < 1400 or mean_brightness < 90) else "Clean"
         model_score = 0.82 if classification == "Dusty" else 0.88
         model_status = "Model Not Connected (Heuristic Fallback)"

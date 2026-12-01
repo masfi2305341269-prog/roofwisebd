@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   UploadCloud,
   CheckCircle2,
@@ -16,21 +16,113 @@ import { DustPredictionResponse } from '../types';
 import { ModelStatusBadge } from '../components/common/ModelStatusBadge';
 import { DemoBadge } from '../components/common/DemoBadge';
 
+const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const MAX_IMAGE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+export function validatePanelImageFile(file: File | null | undefined): string | null {
+  if (!file) {
+    return 'No image file was provided.';
+  }
+  const lowerName = (file.name || '').toLowerCase();
+  const dotIdx = lowerName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+  const hasValidExt = ALLOWED_EXTENSIONS.has(ext);
+  const hasValidMime = file.type ? ALLOWED_MIME_TYPES.has(file.type.toLowerCase()) : false;
+
+  if (!hasValidExt && !hasValidMime) {
+    return 'Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.';
+  }
+  if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+    return 'Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.';
+  }
+  if (file.size <= 0) {
+    return 'The selected image file is empty.';
+  }
+  if (file.size > MAX_IMAGE_SIZE_BYTES) {
+    return 'Image file exceeds the 15 MB size limit. Please upload a smaller image.';
+  }
+  return null;
+}
+
 export const DustDetectionPage: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [result, setResult] = useState<DustPredictionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const handleSelectedFile = (file: File | null | undefined) => {
+    if (!file) return;
+    const validationError = validatePanelImageFile(file);
+    if (validationError) {
+      setErrorMsg(validationError);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
+
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setResult(null);
+    setErrorMsg(null);
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      setPreviewUrl(URL.createObjectURL(file));
-      setResult(null);
-      setErrorMsg(null);
+    handleSelectedFile(file);
+  };
+
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
     }
+    if (!isDragging) {
+      setIsDragging(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const droppedFile = e.dataTransfer?.files?.[0];
+    if (!droppedFile) {
+      setErrorMsg('No valid image file detected in drop. Please drop a JPG, JPEG, PNG, or WEBP file.');
+      return;
+    }
+    handleSelectedFile(droppedFile);
   };
 
   const handleClear = () => {
@@ -38,6 +130,11 @@ export const DustDetectionPage: React.FC = () => {
     setPreviewUrl(null);
     setResult(null);
     setErrorMsg(null);
+    setIsDragging(false);
+    dragDepthRef.current = 0;
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleAnalyze = async () => {
@@ -80,11 +177,23 @@ export const DustDetectionPage: React.FC = () => {
         {/* Upload Card */}
         <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs mb-8">
           {!previewUrl ? (
-            <div className="border-2 border-dashed border-slate-300 rounded-2xl p-10 text-center hover:border-forest-600 hover:bg-forest-50/30 transition-colors">
+            <div
+              onDragEnter={handleDragEnter}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              data-testid="dust-dropzone"
+              className={`border-2 border-dashed rounded-2xl p-10 text-center transition-colors ${
+                isDragging
+                  ? 'border-forest-700 bg-forest-50 ring-2 ring-forest-600/20'
+                  : 'border-slate-300 hover:border-forest-600 hover:bg-forest-50/30'
+              }`}
+            >
               <input
+                ref={fileInputRef}
                 type="file"
                 id="dust-panel-upload"
-                accept=".jpg,.jpeg,.png,.webp"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -94,10 +203,10 @@ export const DustDetectionPage: React.FC = () => {
                 </div>
                 <div>
                   <span className="font-bold text-slate-900 text-base">
-                    Upload Solar Panel Photo
+                    {isDragging ? 'Drop Solar Panel Photo Here' : 'Upload Solar Panel Photo'}
                   </span>
                   <p className="text-xs text-slate-500 mt-1">
-                    Drag and drop or click to browse (JPG, PNG, WEBP)
+                    Drag and drop or click to browse (JPG, JPEG, PNG, WEBP)
                   </p>
                 </div>
               </label>
@@ -186,7 +295,7 @@ export const DustDetectionPage: React.FC = () => {
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
                 <span className="text-xs text-slate-500 font-medium">Model Confidence</span>
                 <p className="text-2xl font-extrabold text-slate-900 mt-1">
-                  {result.model_score ? `${(result.model_score * 100).toFixed(1)}%` : 'N/A'}
+                  {result.model_score != null ? `${(result.model_score * 100).toFixed(1)}%` : 'N/A'}
                 </p>
                 <span className="text-[11px] text-slate-500">
                   {result.is_demo ? 'Preliminary heuristic' : 'Softmax probability'}

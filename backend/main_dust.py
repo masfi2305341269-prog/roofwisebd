@@ -10,12 +10,13 @@ Backend 2 for Two-Backend Architecture:
 """
 
 import asyncio
+import gc
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException, Header, status
 from fastapi.middleware.cors import CORSMiddleware
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from app.core.config import settings
 from app.core import ml_models
@@ -78,6 +79,7 @@ async def health_check():
 
 
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB upload ceiling for 512 MB Render Free safety
 
 
 @app.post(
@@ -113,21 +115,50 @@ async def predict_dust_microservice(
         temp_path = temp_dir / f"proc_{safe_name}"
 
         try:
-            # Stream incoming upload to temporary file
+            # Stream incoming upload to temporary file with size ceiling
+            total_bytes = 0
             with open(temp_path, "wb") as f_out:
                 while chunk := await file.read(64 * 1024):
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_UPLOAD_BYTES:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail="Image file is too large. Maximum supported size is 15 MB."
+                        )
                     f_out.write(chunk)
 
-            # Pre-scale image to 1024px maximum dimension to prevent memory spikes
-            with Image.open(temp_path) as im:
-                if im.size[0] > 1024 or im.size[1] > 1024:
-                    im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-                    im.save(temp_path, format="JPEG", quality=88)
+            if total_bytes == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Uploaded image file is empty."
+                )
+
+            # Validate image readability and pre-scale >1024px images safely (handles RGBA/PNG/WEBP)
+            try:
+                with Image.open(temp_path) as im:
+                    if im.format == "JPEG" and (im.size[0] > 1024 or im.size[1] > 1024):
+                        im.draft("RGB", (1024, 1024))
+                    im.load()
+                    if im.size[0] > 1024 or im.size[1] > 1024:
+                        rgb_im = im if im.mode == "RGB" else im.convert("RGB")
+                        rgb_im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+                        save_fmt = "PNG" if suffix == ".png" else ("WEBP" if suffix == ".webp" else "JPEG")
+                        save_kwargs = {"quality": 95} if save_fmt in ("JPEG", "WEBP") else {}
+                        rgb_im.save(temp_path, format=save_fmt, **save_kwargs)
+                        del rgb_im
+            except (UnidentifiedImageError, OSError) as img_err:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid or corrupted image file: {str(img_err)}"
+                )
 
             # Run inference via ML2 pipeline
             from app.services.dust_service import analyze_panel_image
             result = analyze_panel_image(temp_path)
+            gc.collect()
             return result
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Inference error in Dust API: {e}", exc_info=True)
             raise HTTPException(

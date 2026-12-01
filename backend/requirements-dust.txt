@@ -4,10 +4,12 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
 python-multipart>=0.0.12
+python-dotenv>=1.0.0
 pillow>=10.0.0
 numpy>=1.26.0
+pandas>=2.0.0
 httpx>=0.28.0
 # CPU-only PyTorch wheels (avoids ~2.5 GB CUDA download on Render/Linux)
-# See: https://download.pytorch.org/whl/cpu
-torch>=2.0.0+cpu
-torchvision>=0.15.0+cpu
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+torchvision==0.29.2+cpu

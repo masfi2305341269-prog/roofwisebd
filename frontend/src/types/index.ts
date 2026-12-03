@@ -109,12 +109,26 @@ export interface GenerationPredictionResponse {
   ml1_unit_note?: string | null;
 }
 
+export interface DustReadinessResponse {
+  status: 'starting' | 'ready' | 'unavailable';
+  service: string;
+  ml2_loaded: boolean;
+  core_ready?: boolean;
+  dust_reachable?: boolean | null;
+  failed_service?: 'core' | 'dust' | 'ml2' | 'auth' | null;
+  message?: string | null;
+}
+
 export interface DustPredictionResponse {
   filename: string;
   image_width: number;
   image_height: number;
   classification: 'Clean' | 'Dusty' | 'Non-Solar' | 'Indeterminate';
   model_score: number | null;
+  raw_model_score?: number | null;
+  score_interpretation?: string | null;
+  uncertainty_reason?: string | null;
+  image_quality_suitable?: boolean | null;
   model_status: string;
   cleaning_recommendation: string;
   maintenance_tip: string;

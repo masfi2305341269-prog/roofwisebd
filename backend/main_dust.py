@@ -16,10 +16,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException, Header, status
 from fastapi.middleware.cors import CORSMiddleware
-from PIL import Image, UnidentifiedImageError
+from PIL import UnidentifiedImageError
 
 from app.core.config import settings
 from app.core import ml_models
+from app.core.image_utils import (
+    DISALLOWED_NON_IMAGE_EXTENSIONS,
+    MAX_UPLOAD_BYTES,
+    normalize_and_prescale_image,
+    supported_formats_description,
+)
 from app.schemas.dust import DustPredictionResponse
 
 logger = logging.getLogger("roofwise.dust")
@@ -78,10 +84,6 @@ async def health_check():
     }
 
 
-ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB upload ceiling for 512 MB Render Free safety
-
-
 @app.post(
     "/api/v1/dust/predict",
     response_model=DustPredictionResponse,
@@ -100,11 +102,11 @@ async def predict_dust_microservice(
                 detail="Forbidden: Invalid or missing internal gateway secret."
             )
 
-    suffix = Path(file.filename or "temp.jpg").suffix.lower()
-    if suffix not in ALLOWED_EXTS:
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix in DISALLOWED_NON_IMAGE_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid file extension {suffix}. Supported: JPG, JPEG, PNG, WEBP."
+            detail=f"Unsupported file type '{suffix}'. Accepted image formats: {supported_formats_description()}."
         )
 
     # 2. Concurrency Semaphore: exactly 1 inference at a time
@@ -133,23 +135,13 @@ async def predict_dust_microservice(
                     detail="Uploaded image file is empty."
                 )
 
-            # Validate image readability and pre-scale >1024px images safely (handles RGBA/PNG/WEBP)
+            # Validate actual decoded image format, handle frames/RGB, and prescale >1024px safely
             try:
-                with Image.open(temp_path) as im:
-                    if im.format == "JPEG" and (im.size[0] > 1024 or im.size[1] > 1024):
-                        im.draft("RGB", (1024, 1024))
-                    im.load()
-                    if im.size[0] > 1024 or im.size[1] > 1024:
-                        rgb_im = im if im.mode == "RGB" else im.convert("RGB")
-                        rgb_im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-                        save_fmt = "PNG" if suffix == ".png" else ("WEBP" if suffix == ".webp" else "JPEG")
-                        save_kwargs = {"quality": 95} if save_fmt in ("JPEG", "WEBP") else {}
-                        rgb_im.save(temp_path, format=save_fmt, **save_kwargs)
-                        del rgb_im
+                normalize_and_prescale_image(temp_path, max_dim=1024)
             except (UnidentifiedImageError, OSError) as img_err:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Invalid or corrupted image file: {str(img_err)}"
+                    detail=f"Invalid or unsupported image file: {str(img_err)}"
                 )
 
             # Run inference via ML2 pipeline

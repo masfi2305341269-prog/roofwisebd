@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   UploadCloud,
   CheckCircle2,
@@ -7,18 +7,55 @@ import {
   Info,
   Sparkles,
   Droplets,
-  Calendar,
-  Layers,
-  Trash2
+  Trash2,
+  Loader2,
+  RefreshCw,
+  Image as ImageIcon
 } from 'lucide-react';
 import { api } from '../services/api';
 import { DustPredictionResponse } from '../types';
 import { ModelStatusBadge } from '../components/common/ModelStatusBadge';
 import { DemoBadge } from '../components/common/DemoBadge';
 
-const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const ALLOWED_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.jfif',
+  '.png',
+  '.webp',
+  '.bmp',
+  '.gif',
+  '.tif',
+  '.tiff',
+  '.avif',
+  '.heic',
+  '.heif',
+]);
+
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/bmp',
+  'image/x-ms-bmp',
+  'image/gif',
+  'image/tiff',
+  'image/avif',
+  'image/heic',
+  'image/heif',
+]);
+
+const DISALLOWED_MIME_PREFIXES = ['application/pdf', 'text/', 'application/zip', 'application/x-msdownload'];
+
+const SERVER_ONLY_PREVIEW_EXTS = new Set(['.heic', '.heif', '.tif', '.tiff']);
 const MAX_IMAGE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+const READINESS_POLL_INTERVAL_MS = 5000;
+const MAX_INIT_WINDOW_MS = 180000;
+
+export const SUPPORTED_FORMATS_LABEL = 'JPG, JPEG, PNG, WEBP, BMP, GIF, TIFF, AVIF, HEIC/HEIF';
+
+export type EngineReadinessState = 'initializing' | 'ready' | 'unavailable';
 
 export function validatePanelImageFile(file: File | null | undefined): string | null {
   if (!file) {
@@ -27,20 +64,26 @@ export function validatePanelImageFile(file: File | null | undefined): string | 
   const lowerName = (file.name || '').toLowerCase();
   const dotIdx = lowerName.lastIndexOf('.');
   const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+  const mime = (file.type || '').toLowerCase();
+
+  if (mime && DISALLOWED_MIME_PREFIXES.some((prefix) => mime.startsWith(prefix))) {
+    return `Unsupported file type. Accepted image formats: ${SUPPORTED_FORMATS_LABEL}.`;
+  }
+
   const hasValidExt = ALLOWED_EXTENSIONS.has(ext);
-  const hasValidMime = file.type ? ALLOWED_MIME_TYPES.has(file.type.toLowerCase()) : false;
+  const hasValidMime = mime ? ALLOWED_MIME_TYPES.has(mime) : false;
 
   if (!hasValidExt && !hasValidMime) {
-    return 'Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.';
+    return `Unsupported file format. Accepted image formats: ${SUPPORTED_FORMATS_LABEL}.`;
   }
-  if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
-    return 'Unsupported file format. Please upload a JPG, JPEG, PNG, or WEBP image.';
+  if (mime && !ALLOWED_MIME_TYPES.has(mime) && mime !== 'application/octet-stream') {
+    return `Unsupported file format (${file.type}). Accepted image formats: ${SUPPORTED_FORMATS_LABEL}.`;
   }
   if (file.size <= 0) {
     return 'The selected image file is empty.';
   }
   if (file.size > MAX_IMAGE_SIZE_BYTES) {
-    return 'Image file exceeds the 15 MB size limit. Please upload a smaller image.';
+    return 'Image file exceeds the 15 MB maximum limit. Please upload a smaller image.';
   }
   return null;
 }
@@ -48,12 +91,104 @@ export function validatePanelImageFile(file: File | null | undefined): string | 
 export const DustDetectionPage: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewUnsupportedInBrowser, setPreviewUnsupportedInBrowser] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [result, setResult] = useState<DustPredictionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [engineState, setEngineState] = useState<EngineReadinessState>('initializing');
+  const [readinessLabel, setReadinessLabel] = useState<string>('Starting AI Engine...');
+  const [readinessDetail, setReadinessDetail] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef<number>(0);
+  const pollTimerRef = useRef<number | null>(null);
+  const pollInFlightSessionRef = useRef<number | null>(null);
+  const pollSessionRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+
+  const stopPolling = useCallback(() => {
+    pollSessionRef.current += 1;
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const startWakeupPolling = useCallback(() => {
+    stopPolling();
+    const sessionId = ++pollSessionRef.current;
+    const deadline = Date.now() + MAX_INIT_WINDOW_MS;
+    setEngineState('initializing');
+    setReadinessLabel('Starting AI Engine...');
+    setReadinessDetail(null);
+
+    const runCheck = async () => {
+      if (
+        !mountedRef.current ||
+        sessionId !== pollSessionRef.current ||
+        pollInFlightSessionRef.current === sessionId
+      ) {
+        return;
+      }
+      pollInFlightSessionRef.current = sessionId;
+      try {
+        const res = await api.checkDustReadiness();
+        if (!mountedRef.current || sessionId !== pollSessionRef.current) return;
+
+        const isCoreReady = res.core_ready !== false;
+        const isDustAndMl2Ready = res.status === 'ready' && res.ml2_loaded === true;
+
+        if (isCoreReady && isDustAndMl2Ready) {
+          setEngineState('ready');
+          setReadinessLabel('AI Engine Ready');
+          setReadinessDetail(null);
+          setErrorMsg((prev) =>
+            prev && prev.toLowerCase().includes('readiness') ? null : prev
+          );
+          stopPolling();
+          return;
+        }
+
+        if (res.failed_service === 'auth') {
+          setReadinessDetail('Service authorization check failed. Please try again shortly.');
+        } else {
+          setReadinessDetail(null);
+        }
+      } catch {
+        if (!mountedRef.current || sessionId !== pollSessionRef.current) return;
+      } finally {
+        if (pollInFlightSessionRef.current === sessionId) {
+          pollInFlightSessionRef.current = null;
+        }
+      }
+
+      if (!mountedRef.current || sessionId !== pollSessionRef.current) return;
+
+      // Never permanently mark unavailable on a single failure; keep polling every 5s up to 180s.
+      if (Date.now() < deadline) {
+        setEngineState('initializing');
+        setReadinessLabel('AI Engine Initializing...');
+        pollTimerRef.current = window.setTimeout(runCheck, READINESS_POLL_INTERVAL_MS);
+      } else {
+        setEngineState('unavailable');
+        setReadinessLabel('AI Engine Temporarily Unavailable');
+        stopPolling();
+      }
+    };
+
+    runCheck();
+  }, [stopPolling]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    startWakeupPolling();
+    return () => {
+      mountedRef.current = false;
+      stopPolling();
+    };
+  }, [startWakeupPolling, stopPolling]);
 
   useEffect(() => {
     return () => {
@@ -74,8 +209,13 @@ export const DustDetectionPage: React.FC = () => {
       return;
     }
 
+    const lowerName = (file.name || '').toLowerCase();
+    const dotIdx = lowerName.lastIndexOf('.');
+    const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
+    setPreviewUnsupportedInBrowser(SERVER_ONLY_PREVIEW_EXTS.has(ext));
     setResult(null);
     setErrorMsg(null);
   };
@@ -119,7 +259,7 @@ export const DustDetectionPage: React.FC = () => {
     setIsDragging(false);
     const droppedFile = e.dataTransfer?.files?.[0];
     if (!droppedFile) {
-      setErrorMsg('No valid image file detected in drop. Please drop a JPG, JPEG, PNG, or WEBP file.');
+      setErrorMsg(`No valid image file detected in drop. Accepted formats: ${SUPPORTED_FORMATS_LABEL}.`);
       return;
     }
     handleSelectedFile(droppedFile);
@@ -128,6 +268,7 @@ export const DustDetectionPage: React.FC = () => {
   const handleClear = () => {
     setSelectedFile(null);
     setPreviewUrl(null);
+    setPreviewUnsupportedInBrowser(false);
     setResult(null);
     setErrorMsg(null);
     setIsDragging(false);
@@ -138,24 +279,43 @@ export const DustDetectionPage: React.FC = () => {
   };
 
   const handleAnalyze = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || engineState !== 'ready' || analyzing) return;
     setAnalyzing(true);
     setErrorMsg(null);
     try {
       const res = await api.predictDust(selectedFile);
       setResult(res);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Image analysis failed. Please check image file.');
+      const msg = err?.message || 'Image analysis failed. Please check the image file and try again.';
+      const isTransientWakeError =
+        msg.toLowerCase().includes('temporarily unavailable') ||
+        msg.toLowerCase().includes('initializing');
+      if (isTransientWakeError) {
+        setErrorMsg('AI Engine Temporarily Unavailable. Please retry your analysis once readiness completes.');
+        startWakeupPolling();
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setAnalyzing(false);
     }
   };
 
+  const canAnalyze = Boolean(selectedFile) && engineState === 'ready' && !analyzing;
+
   return (
-    <div className="min-h-screen bg-slate-50 py-10">
+    <div
+      className="min-h-screen bg-slate-50 py-10"
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+      }}
+    >
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
           <div>
             <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-forest-100 text-forest-900 text-xs font-semibold mb-2">
               <Cpu className="w-4 h-4 text-solar-500" />
@@ -174,14 +334,72 @@ export const DustDetectionPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Automatic AI Engine Wake-up & Readiness Banner */}
+        <div
+          data-testid="ai-readiness-banner"
+          className={`mb-6 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            engineState === 'ready'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : engineState === 'unavailable'
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-blue-50 border-blue-200 text-blue-900'
+          }`}
+        >
+          <div className="flex items-center space-x-3">
+            {engineState === 'ready' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            ) : engineState === 'unavailable' ? (
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            ) : (
+              <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
+            )}
+            <div>
+              <p className="text-sm font-bold" data-testid="ai-readiness-status">
+                {readinessLabel}
+              </p>
+              {engineState !== 'ready' && (
+                <p className="text-xs opacity-85" data-testid="ai-readiness-detail">
+                  {engineState === 'unavailable'
+                    ? readinessDetail ||
+                      'The AI inspection service did not finish starting in time. Your selected image is preserved — click Retry to reconnect.'
+                    : 'Waking the solar inspection service. You may select and preview an image while initialization completes.'}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {engineState === 'unavailable' && (
+            <button
+              type="button"
+              onClick={startWakeupPolling}
+              data-testid="retry-wakeup-btn"
+              className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white transition-colors shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              Retry
+            </button>
+          )}
+        </div>
+
         {/* Upload Card */}
-        <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs mb-8">
+        <div
+          className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs mb-8"
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            id="dust-panel-upload"
+            accept=".jpg,.jpeg,.jfif,.png,.webp,.bmp,.gif,.tif,.tiff,.avif,.heic,.heif,image/*"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+
           {!previewUrl ? (
             <div
-              onDragEnter={handleDragEnter}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
               data-testid="dust-dropzone"
               className={`border-2 border-dashed rounded-2xl p-10 text-center transition-colors ${
                 isDragging
@@ -189,14 +407,6 @@ export const DustDetectionPage: React.FC = () => {
                   : 'border-slate-300 hover:border-forest-600 hover:bg-forest-50/30'
               }`}
             >
-              <input
-                ref={fileInputRef}
-                type="file"
-                id="dust-panel-upload"
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                onChange={handleFileChange}
-                className="hidden"
-              />
               <label htmlFor="dust-panel-upload" className="cursor-pointer block space-y-3">
                 <div className="w-16 h-16 mx-auto rounded-2xl bg-forest-50 text-forest-800 flex items-center justify-center shadow-xs">
                   <UploadCloud className="w-8 h-8 text-forest-700" />
@@ -205,21 +415,47 @@ export const DustDetectionPage: React.FC = () => {
                   <span className="font-bold text-slate-900 text-base">
                     {isDragging ? 'Drop Solar Panel Photo Here' : 'Upload Solar Panel Photo'}
                   </span>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Drag and drop or click to browse (JPG, JPEG, PNG, WEBP)
+                  <p className="text-xs text-slate-600 mt-1">
+                    Drag and drop an image here, or{' '}
+                    <span className="font-semibold text-forest-700 underline">browse files</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-2">
+                    Supported formats: {SUPPORTED_FORMATS_LABEL} • Max size: 15 MB
                   </p>
                 </div>
               </label>
             </div>
           ) : (
             <div className="space-y-6">
-              <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 max-h-96 flex items-center justify-center">
-                <img
-                  src={previewUrl}
-                  alt="Solar Panel Upload"
-                  className="max-h-96 w-auto object-contain"
-                />
+              <div
+                data-testid="dust-preview-container"
+                className={`relative rounded-2xl overflow-hidden border bg-slate-950 max-h-96 flex items-center justify-center transition-colors ${
+                  isDragging ? 'border-forest-500 ring-2 ring-forest-500/40' : 'border-slate-200'
+                }`}
+              >
+                {!previewUnsupportedInBrowser ? (
+                  <img
+                    src={previewUrl}
+                    alt="Solar Panel Upload"
+                    onLoad={() => setPreviewUnsupportedInBrowser(false)}
+                    onError={() => setPreviewUnsupportedInBrowser(true)}
+                    className="max-h-96 w-auto object-contain"
+                  />
+                ) : (
+                  <div
+                    data-testid="dust-filename-preview-fallback"
+                    className="py-12 px-6 text-center text-slate-200 space-y-2"
+                  >
+                    <ImageIcon className="w-12 h-12 mx-auto text-solar-400" />
+                    <p className="text-sm font-bold text-white">{selectedFile?.name}</p>
+                    <p className="text-xs text-slate-300 max-w-md mx-auto">
+                      Browser inline preview is unavailable for this image encoding (e.g., HEIC/TIFF),
+                      but the backend decoder supports it directly for AI inspection.
+                    </p>
+                  </div>
+                )}
                 <button
+                  type="button"
                   onClick={handleClear}
                   className="absolute top-3 right-3 p-2 bg-slate-900/80 hover:bg-slate-900 text-white rounded-xl backdrop-blur-sm transition-colors shadow-md"
                   title="Remove image"
@@ -229,19 +465,38 @@ export const DustDetectionPage: React.FC = () => {
               </div>
 
               <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-                <div className="text-xs text-slate-500">
-                  File: <strong>{selectedFile?.name}</strong> • Size:{' '}
-                  <strong>{((selectedFile?.size || 0) / 1024).toFixed(1)} KB</strong>
+                <div className="text-xs text-slate-600 space-y-1 text-center sm:text-left">
+                  <div>
+                    File: <strong>{selectedFile?.name}</strong> • Size:{' '}
+                    <strong>{((selectedFile?.size || 0) / 1024).toFixed(1)} KB</strong>
+                  </div>
+                  <div className="flex items-center justify-center sm:justify-start space-x-3">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-forest-700 hover:text-forest-900 font-semibold underline"
+                    >
+                      Replace image
+                    </button>
+                    <span className="text-slate-400">•</span>
+                    <span className="text-slate-500">Or drop a new image onto the card</span>
+                  </div>
                 </div>
 
                 <button
                   type="button"
-                  disabled={analyzing}
+                  disabled={!canAnalyze}
                   onClick={handleAnalyze}
-                  className="w-full sm:w-auto inline-flex items-center justify-center px-7 py-3 rounded-xl text-sm font-bold bg-forest-900 text-white hover:bg-forest-800 transition-colors shadow-sm disabled:opacity-50"
+                  data-testid="analyze-dust-btn"
+                  className="w-full sm:w-auto inline-flex items-center justify-center px-7 py-3 rounded-xl text-sm font-bold bg-forest-900 text-white hover:bg-forest-800 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {analyzing ? (
-                    <span>Analyzing Image...</span>
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      <span>Analyzing Image...</span>
+                    </>
+                  ) : engineState !== 'ready' ? (
+                    <span>Waiting for AI Engine...</span>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4 mr-2 text-solar-400" />
@@ -255,8 +510,12 @@ export const DustDetectionPage: React.FC = () => {
         </div>
 
         {errorMsg && (
-          <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
-            {errorMsg}
+          <div
+            data-testid="dust-error-banner"
+            className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start space-x-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
           </div>
         )}
 
@@ -271,15 +530,20 @@ export const DustDetectionPage: React.FC = () => {
                 <h3 className="text-2xl font-extrabold text-slate-900 mt-1 flex items-center space-x-3">
                   <span>Surface Status:</span>
                   <span
+                    data-testid="dust-classification-value"
                     className={
                       result.classification === 'Non-Solar'
                         ? 'text-rose-600'
+                        : result.classification === 'Indeterminate'
+                        ? 'text-slate-700'
                         : result.classification === 'Dusty'
                         ? 'text-amber-600'
                         : 'text-emerald-700'
                     }
                   >
-                    {result.classification}
+                    {result.classification === 'Indeterminate'
+                      ? 'Inconclusive (Close-Up Needed)'
+                      : result.classification}
                   </span>
                 </h3>
               </div>
@@ -293,21 +557,26 @@ export const DustDetectionPage: React.FC = () => {
             {/* Score & Dimensions */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-xs text-slate-500 font-medium">Model Confidence</span>
+                <span className="text-xs text-slate-500 font-medium">
+                  Raw Model Score (Uncalibrated)
+                </span>
                 <p className="text-2xl font-extrabold text-slate-900 mt-1">
                   {result.model_score != null ? `${(result.model_score * 100).toFixed(1)}%` : 'N/A'}
                 </p>
-                <span className="text-[11px] text-slate-500">
-                  {result.is_demo ? 'Preliminary heuristic' : 'Softmax probability'}
+                <span className="text-[11px] text-slate-500 block leading-snug mt-0.5">
+                  {result.score_interpretation ||
+                    (result.is_demo
+                      ? 'Preliminary heuristic'
+                      : 'Raw neural-network sigmoid score — not calibrated dust probability')}
                 </span>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-xs text-slate-500 font-medium">Image Resolution</span>
+                <span className="text-xs text-slate-500 font-medium">Processed Resolution</span>
                 <p className="text-2xl font-extrabold text-slate-900 mt-1">
                   {result.image_width} × {result.image_height}
                 </p>
-                <span className="text-[11px] text-slate-500">Resampled to 224×224</span>
+                <span className="text-[11px] text-slate-500">Resampled to 224×224 RGB</span>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 col-span-2 sm:col-span-1">
@@ -317,11 +586,31 @@ export const DustDetectionPage: React.FC = () => {
               </div>
             </div>
 
+            {result.classification === 'Indeterminate' && (
+              <div
+                data-testid="dust-uncertainty-notice"
+                className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs leading-relaxed space-y-1.5"
+              >
+                <div className="font-bold flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Out-of-Distribution / Low-Suitability Photo Notice</span>
+                </div>
+                <p>{result.explanation}</p>
+                {result.uncertainty_reason && (
+                  <p className="text-[11px] font-medium text-amber-900">
+                    Trigger: {result.uncertainty_reason}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Cleaning Advisory Box */}
             <div
               className={`p-5 rounded-xl border text-sm leading-relaxed space-y-2 ${
                 result.classification === 'Non-Solar'
                   ? 'bg-rose-50 border-rose-200 text-rose-950'
+                  : result.classification === 'Indeterminate'
+                  ? 'bg-slate-50 border-slate-300 text-slate-900'
                   : result.classification === 'Dusty'
                   ? 'bg-amber-50 border-amber-200 text-amber-950'
                   : 'bg-emerald-50 border-emerald-200 text-emerald-950'
@@ -329,11 +618,24 @@ export const DustDetectionPage: React.FC = () => {
             >
               <div className="flex items-center space-x-2 font-bold">
                 <Droplets className="w-5 h-5 text-forest-700" />
-                <span>{result.classification === 'Non-Solar' ? 'Image Verification Notice' : 'Maintenance Recommendation'}</span>
+                <span>
+                  {result.classification === 'Non-Solar'
+                    ? 'Image Verification Notice'
+                    : result.classification === 'Indeterminate'
+                    ? 'Insufficient Image Quality — No Cleaning Verdict'
+                    : 'Maintenance Recommendation'}
+                </span>
               </div>
               <p>{result.cleaning_recommendation}</p>
               <p className="text-xs opacity-90 border-t border-slate-200/40 pt-2">
-                <strong>{result.classification === 'Non-Solar' ? 'Upload Guidance:' : 'Cleaning Protocol:'}</strong> {result.maintenance_tip}
+                <strong>
+                  {result.classification === 'Non-Solar'
+                    ? 'Upload Guidance:'
+                    : result.classification === 'Indeterminate'
+                    ? 'Close-Up Photo Guidance:'
+                    : 'Cleaning Protocol:'}
+                </strong>{' '}
+                {result.maintenance_tip}
               </p>
             </div>
           </div>
@@ -346,13 +648,15 @@ export const DustDetectionPage: React.FC = () => {
             <span>Academic Specification & Technical Scope</span>
           </div>
           <p className="leading-relaxed">
-            RoofwiseBD's panel inspection subsystem runs a two-stage PyTorch pipeline: first verifying
-            solar module authenticity via a <strong>MobileNetV2</strong> gatekeeper (<code>gatekeeper_mobilenet_v2.pt</code>),
-            then classifying Clean vs Dusty surfaces using <strong>EfficientNetB0</strong> (<code>ml2_final_best_model.pt</code>).
+            RoofwiseBD&apos;s panel inspection subsystem runs a two-stage PyTorch pipeline: first verifying
+            solar module authenticity via a <strong>MobileNetV2 Solar/Non-Solar Gatekeeper</strong>{' '}
+            (<code>gatekeeper_mobilenet_v2.pt</code>), then classifying Clean vs Dusty surfaces using an{' '}
+            <strong>EfficientNetB0 Clean/Dusty Classifier</strong> (<code>ml2_final_best_model.pt</code>).
           </p>
           <p>
-            Images are preprocessed to 224×224 RGB normalized tensors. The pipeline performs whole-image
-            condition classification and does not perform pixel-level semantic segmentation.
+            Images are decoded safely to RGB and resized to 224×224 normalized tensors. The pipeline
+            performs whole-image condition classification and does not perform pixel-level semantic
+            segmentation.
           </p>
         </div>
       </div>

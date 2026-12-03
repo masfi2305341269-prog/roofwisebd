@@ -2,6 +2,7 @@ import {
   SolarRecommendationResponse,
   GenerationPredictionResponse,
   DustPredictionResponse,
+  DustReadinessResponse,
   BatteryOptimizationResponse,
   SystemStatusResponse,
   User,
@@ -346,14 +347,128 @@ export const api = {
   },
 
   // Dust Detection (ML 2)
-  async predictDust(file: File): Promise<DustPredictionResponse> {
+  async checkDustReadiness(timeoutMs: number = 25000): Promise<DustReadinessResponse> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await secureFetch(`${API_BASE}/dust/readiness`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      const trimmed = text.trim().toLowerCase();
+      if (
+        [502, 503, 504].includes(res.status) ||
+        trimmed.startsWith('<!doctype') ||
+        trimmed.startsWith('<html')
+      ) {
+        return {
+          status: 'starting',
+          service: 'roofwise-core-api',
+          ml2_loaded: false,
+          core_ready: false,
+          dust_reachable: null,
+          failed_service: 'core',
+          message: `Core API gateway is waking up or restarting (HTTP ${res.status}).`,
+        };
+      }
+      if (!res.ok) {
+        const failedLayer = res.status === 401 || res.status === 403 ? 'auth' : 'core';
+        const hint =
+          res.status === 404
+            ? `Core API returned HTTP 404 at ${API_BASE}/dust/readiness (readiness endpoint not found).`
+            : `Core API readiness check failed with HTTP ${res.status}.`;
+        return {
+          status: 'unavailable',
+          service: 'roofwise-core-api',
+          ml2_loaded: false,
+          core_ready: false,
+          dust_reachable: null,
+          failed_service: failedLayer,
+          message: hint,
+        };
+      }
+      const parsed = JSON.parse(text) as DustReadinessResponse;
+      if (!parsed || typeof parsed.status !== 'string' || typeof parsed.ml2_loaded !== 'boolean') {
+        return {
+          status: 'starting',
+          service: 'roofwise-core-api',
+          ml2_loaded: false,
+          core_ready: false,
+          dust_reachable: null,
+          failed_service: 'core',
+          message: 'Core API returned an incomplete readiness response.',
+        };
+      }
+      return {
+        ...parsed,
+        core_ready: parsed.core_ready ?? true,
+      };
+    } catch (err: any) {
+      const isTimeout = err?.name === 'AbortError';
+      return {
+        status: 'starting',
+        service: 'roofwise-core-api',
+        ml2_loaded: false,
+        core_ready: false,
+        dust_reachable: null,
+        failed_service: 'core',
+        message: isTimeout
+          ? `Core API (${API_BASE}) timed out while waking up.`
+          : `Core API (${API_BASE}) is unreachable or starting up.`,
+      };
+    } finally {
+      window.clearTimeout(timer);
+    }
+  },
+
+  async predictDust(file: File, timeoutMs: number = 135000): Promise<DustPredictionResponse> {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await secureFetch(`${API_BASE}/dust/predict`, {
-      method: 'POST',
-      body: formData,
-    });
-    return handleResponse<DustPredictionResponse>(res);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await secureFetch(`${API_BASE}/dust/predict`, {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const rawText = await res.text();
+        const lower = rawText.trim().toLowerCase();
+        if (
+          [502, 503, 504].includes(res.status) ||
+          lower.startsWith('<!doctype') ||
+          lower.startsWith('<html')
+        ) {
+          throw new Error(
+            'AI Engine Temporarily Unavailable. The inspection service is still initializing or busy. Please retry your analysis.'
+          );
+        }
+        let detail = `Dust inspection failed (HTTP ${res.status}). Please retry your analysis.`;
+        try {
+          const errJson = JSON.parse(rawText);
+          if (typeof errJson.detail === 'string' && errJson.detail.trim()) {
+            detail = errJson.detail.trim();
+          } else if (typeof errJson.message === 'string' && errJson.message.trim()) {
+            detail = errJson.message.trim();
+          }
+        } catch {
+          // Keep safe sanitized message
+        }
+        throw new Error(detail);
+      }
+      return (await res.json()) as DustPredictionResponse;
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || err instanceof TypeError) {
+        throw new Error(
+          'AI Engine Temporarily Unavailable. Connection timed out while waking or analyzing. Please retry your analysis.'
+        );
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
   },
 
   // Bill Analysis

@@ -258,10 +258,13 @@ def predict_ml2_panel(image_path: Path) -> Optional[Dict[str, Any]]:
 
     try:
         import torch
+        from app.core.image_utils import _convert_to_rgb
         with Image.open(image_path) as im:
+            if getattr(im, "n_frames", 1) > 1:
+                im.seek(0)
             if im.size[0] > 1024 or im.size[1] > 1024:
                 im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-            im_rgb = im.convert("RGB")
+            im_rgb = _convert_to_rgb(im)
             width, height = im_rgb.size
             img_tensor = _ML2_EVAL_TRANSFORM(im_rgb).unsqueeze(0)
 

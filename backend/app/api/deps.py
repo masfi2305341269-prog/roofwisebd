@@ -206,11 +206,15 @@ def _is_valid_admin_token(request: Request) -> bool:
     return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
 
 
+def _has_admin_role(user: Optional[User]) -> bool:
+    return bool(user and user.is_active and (user.role or "").strip().lower() == "admin")
+
+
 def get_current_admin(
     current_user: User = Depends(get_current_user)
 ) -> User:
     """Enforces administrator role authorization on backend endpoints."""
-    if current_user.role != "admin":
+    if not _has_admin_role(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrative privileges required"
@@ -223,13 +227,14 @@ def require_admin_access(
     db: Session = Depends(get_db),
 ) -> Optional[User]:
     """
-    Authorize admin access via either a matching environment ADMIN_PANEL_TOKEN
-    or an authenticated administrator RBAC session (fail-closed by default).
+    Authorize admin access via either an authenticated user with role='admin'
+    (Supabase JWT or legacy session) OR optional environment ADMIN_PANEL_TOKEN fallback.
+    Fail-closed by default when unauthenticated.
     """
     if _is_valid_admin_token(request):
         return None
     user = get_current_user(request, db)
-    if user.role != "admin":
+    if not _has_admin_role(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrative privileges required",

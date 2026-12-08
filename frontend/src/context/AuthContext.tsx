@@ -269,7 +269,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const isAuthenticated = Boolean(user && user.is_active);
-  const isAdmin = Boolean(user && user.is_active && user.role === 'admin');
+  const isAdmin = Boolean(
+    user && user.is_active && String(user.role || '').trim().toLowerCase() === 'admin'
+  );
 
   return (
     <AuthContext.Provider

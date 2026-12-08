@@ -216,3 +216,39 @@ def test_admin_endpoints_fail_closed_and_support_env_token_and_rules_persistence
     rst = client.post("/api/v1/admin/dust-rules/reset", headers=hdrs)
     assert rst.status_code == 200
     assert rst.json()["medium"]["loss_pct_min"] == 5.0
+
+
+def test_supabase_role_admin_authorizes_all_admin_endpoints_without_token(monkeypatch):
+    """Supabase user with public.users.role='admin' accesses /admin/* via JWT; role='user' gets 403."""
+    import uuid
+    from app.api import deps
+    from app.database.database import SessionLocal
+    from app.database.models import User
+
+    admin_uid = str(uuid.uuid4())
+    user_uid = str(uuid.uuid4())
+    db = SessionLocal()
+    try:
+        db.add(User(auth_user_id=admin_uid, email=f"supa-admin-{admin_uid[:8]}@example.com", full_name="Supa Admin", role="ADMIN", is_active=True, email_verified=True))
+        db.add(User(auth_user_id=user_uid, email=f"supa-user-{user_uid[:8]}@example.com", full_name="Normal User", role="user", is_active=True, email_verified=True))
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(settings, "AUTH_MODE", "supabase")
+    monkeypatch.setattr(settings, "ADMIN_PANEL_TOKEN", "")
+    monkeypatch.setattr(
+        deps,
+        "decode_supabase_jwt",
+        lambda tok: {"sub": admin_uid} if tok == "adm-jwt" else ({"sub": user_uid} if tok == "usr-jwt" else None),
+    )
+
+    client = TestClient(app)
+    assert client.get("/api/v1/admin/models-artifacts").status_code == 401
+    assert client.get("/api/v1/admin/models-artifacts", headers={"Authorization": "Bearer usr-jwt"}).status_code == 403
+    assert client.get("/api/v1/admin/models-artifacts", headers={"Authorization": "Bearer adm-jwt"}).status_code == 200
+    assert client.get("/api/v1/admin/dust-logs", headers={"Authorization": "Bearer adm-jwt"}).status_code == 200
+    assert client.get("/api/v1/admin/dust-rules", headers={"Authorization": "Bearer adm-jwt"}).status_code == 200
+    # Verify Bearer-authenticated PUT succeeds cleanly without CSRF error
+    rules_payload = client.get("/api/v1/admin/dust-rules", headers={"Authorization": "Bearer adm-jwt"}).json()
+    assert client.put("/api/v1/admin/dust-rules", json=rules_payload, headers={"Authorization": "Bearer adm-jwt"}).status_code == 200

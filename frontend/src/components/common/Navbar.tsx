@@ -71,6 +71,20 @@ export const Navbar: React.FC = () => {
                 {link.name}
               </Link>
             ))}
+            {isAdmin && (
+              <Link
+                to="/admin"
+                data-testid="nav-admin-link"
+                className={`inline-flex items-center space-x-1 px-3 py-2 rounded-lg text-sm font-semibold transition-all ${
+                  location.pathname.startsWith('/admin')
+                    ? 'bg-amber-50 text-amber-800 border-b-2 border-amber-500'
+                    : 'text-amber-700 hover:text-amber-900 hover:bg-amber-50/70'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Admin</span>
+              </Link>
+            )}
           </nav>
 
           {/* User Auth Section & CTA */}
@@ -121,12 +135,12 @@ export const Navbar: React.FC = () => {
 
                     {isAdmin && (
                       <Link
-                        to="/admin/dashboard"
+                        to="/admin"
                         onClick={() => setUserDropdownOpen(false)}
                         className="flex items-center px-4 py-2 text-amber-700 hover:bg-amber-50 font-semibold transition-colors"
                       >
                         <ShieldCheck className="w-4 h-4 mr-2.5 text-amber-500" />
-                        <span>Admin Console</span>
+                        <span>Admin</span>
                       </Link>
                     )}
 
@@ -209,12 +223,12 @@ export const Navbar: React.FC = () => {
                 </Link>
                 {isAdmin && (
                   <Link
-                    to="/admin/dashboard"
+                    to="/admin"
                     onClick={() => setMobileMenuOpen(false)}
                     className="flex items-center px-3 py-2 text-sm font-semibold text-amber-700"
                   >
                     <ShieldCheck className="w-4 h-4 mr-2" />
-                    <span>Admin Portal</span>
+                    <span>Admin</span>
                   </Link>
                 )}
                 <button

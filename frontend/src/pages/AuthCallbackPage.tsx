@@ -29,7 +29,29 @@ export const AuthCallbackPage: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
 
+  const recoveryDetectedRef = React.useRef<boolean>(
+    callbackType === 'recovery' || localStorage.getItem('pending_password_reset') === 'true'
+  );
+
+  const isPasswordRecoveryActive = () =>
+    recoveryDetectedRef.current ||
+    callbackType === 'recovery' ||
+    (callbackType !== 'signup' &&
+      callbackType !== 'email_change' &&
+      localStorage.getItem('pending_password_reset') === 'true');
+
   useEffect(() => {
+    let cancelled = false;
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryDetectedRef.current = true;
+        if (!cancelled) {
+          navigate('/reset-password', { replace: true });
+        }
+      }
+    });
+
     const handleCallback = async () => {
       try {
         // Check for error parameters in query string or URL hash fragment
@@ -50,13 +72,17 @@ export const AuthCallbackPage: React.FC = () => {
             window.location.href
           );
           if (error || !data.session) {
+            if (isPasswordRecoveryActive()) {
+              navigate('/reset-password', { replace: true });
+              return;
+            }
             throw new Error(error?.message || 'No session found. The confirmation link may have expired.');
           }
         }
 
-        // Password recovery: redirect to a form for the user to set new password
-        if (callbackType === 'recovery') {
-          setState('password_recovery');
+        // Password recovery: redirect immediately to /reset-password and never show Link Existing Account
+        if (isPasswordRecoveryActive()) {
+          navigate('/reset-password', { replace: true });
           return;
         }
 
@@ -66,6 +92,10 @@ export const AuthCallbackPage: React.FC = () => {
           setState('success');
           setTimeout(() => navigate('/dashboard', { replace: true }), 1500);
         } catch (provErr: any) {
+          if (isPasswordRecoveryActive()) {
+            navigate('/reset-password', { replace: true });
+            return;
+          }
           if (provErr.message?.includes('already exists') || provErr.message?.includes('409')) {
             // Existing account: user must link legacy password
             setState('needs_linking');
@@ -74,12 +104,19 @@ export const AuthCallbackPage: React.FC = () => {
           }
         }
       } catch (err: any) {
-        setErrorMsg(err.message || 'Email confirmation failed.');
-        setState('error');
+        if (!cancelled) {
+          setErrorMsg(err.message || 'Email confirmation failed.');
+          setState('error');
+        }
       }
     };
 
     handleCallback();
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
   }, [navigate, callbackType]);
 
   const handleLinkAccount = async (e: React.FormEvent) => {
@@ -116,6 +153,7 @@ export const AuthCallbackPage: React.FC = () => {
     try {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) throw new Error(error.message);
+      localStorage.removeItem('pending_password_reset');
       // After password update, provision the profile and redirect
       try {
         await api.provisionProfile();

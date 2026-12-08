@@ -35,13 +35,18 @@ export const ForgotPasswordPage: React.FC = () => {
 
     try {
       if (IS_SUPABASE_MODE) {
-        // Supabase sends a password-reset email with a redirect link
+        // Persist reset intent so /auth/callback can route cleanly to /reset-password
+        // even if Supabase PKCE strips query/hash parameters during code exchange.
+        localStorage.setItem('pending_password_reset', 'true');
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-          redirectTo: `${window.location.origin}/auth/callback?type=recovery`,
+          redirectTo: `${window.location.origin}/reset-password`,
         });
-        if (error) throw new Error(error.message);
+        if (error) {
+          localStorage.removeItem('pending_password_reset');
+          throw new Error(error.message);
+        }
         setMessage('Password reset email sent. Check your inbox and click the link to set a new password.');
-        // Stay on page — user clicks the link in the email, which redirects to /auth/callback
+        // Stay on page — user clicks the link in the email, which redirects to /reset-password
       } else {
         const res = await api.forgotPassword(email);
         setMessage(res.message);

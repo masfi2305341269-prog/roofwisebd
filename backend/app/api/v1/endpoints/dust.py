@@ -1,8 +1,9 @@
 import os
 import shutil
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
-from fastapi import APIRouter, UploadFile, File, HTTPException, status
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
 from app.core.config import settings
 from app.core.image_utils import (
     DISALLOWED_NON_IMAGE_EXTENSIONS,
@@ -11,6 +12,8 @@ from app.core.image_utils import (
     supported_formats_description,
 )
 from app.schemas.dust import DustPredictionResponse, DustReadinessResponse
+from app.services.dust_rules_store import record_dust_inspection
+from app.services.dust_service import enrich_dust_response_with_rules
 
 router = APIRouter()
 
@@ -173,8 +176,38 @@ async def check_dust_readiness():
     )
 
 
-@router.post("/dust/predict", response_model=DustPredictionResponse, summary="Predict Solar Panel Dust Accumulation")
-async def predict_dust(file: UploadFile = File(...)):
+def _record_dust_result(result: DustPredictionResponse) -> None:
+    energy_summary = None
+    if isinstance(result.estimated_energy_loss, dict):
+        energy_summary = result.estimated_energy_loss.get("summary")
+    notes = result.uncertainty_reason or ("; ".join(result.quality_warnings) if result.quality_warnings else None)
+    record_dust_inspection(
+        filename=result.filename,
+        is_solar_panel=result.is_solar_panel,
+        gatekeeper_confidence=result.gatekeeper_confidence,
+        dust_level=result.dust_level,
+        classification=result.classification,
+        confidence=result.confidence if result.confidence is not None else result.model_score,
+        estimated_loss_pct_min=result.estimated_loss_pct_min,
+        estimated_loss_pct_max=result.estimated_loss_pct_max,
+        estimated_loss_summary=result.estimated_loss_summary,
+        estimated_energy_loss_summary=energy_summary,
+        urgency=result.urgency,
+        model_status=result.model_status,
+        notes=notes,
+    )
+
+
+async def _handle_dust_prediction(
+    file: UploadFile,
+    expected_generation_kwh: Optional[float] = None,
+    system_capacity_kwp: Optional[float] = None,
+) -> DustPredictionResponse:
+    if expected_generation_kwh is not None and expected_generation_kwh < 0:
+        raise HTTPException(status_code=422, detail="expected_generation_kwh must be non-negative.")
+    if system_capacity_kwp is not None and system_capacity_kwp < 0:
+        raise HTTPException(status_code=422, detail="system_capacity_kwp must be non-negative.")
+
     suffix = Path(file.filename or "").suffix.lower()
     if suffix in DISALLOWED_NON_IMAGE_EXTENSIONS:
         raise HTTPException(
@@ -234,7 +267,15 @@ async def predict_dust(file: UploadFile = File(...)):
                     status_code=out_status,
                     detail=_extract_safe_upstream_error(resp)
                 )
-            return DustPredictionResponse(**resp.json())
+            parsed = DustPredictionResponse(**resp.json())
+            parsed.filename = Path(file.filename or parsed.filename or "panel.jpg").name
+            enriched = enrich_dust_response_with_rules(
+                parsed,
+                expected_generation_kwh=expected_generation_kwh,
+                system_capacity_kwp=system_capacity_kwp,
+            )
+            _record_dust_result(enriched)
+            return enriched
         except HTTPException:
             raise
         except (httpx.TimeoutException, httpx.RequestError, ValueError):
@@ -256,7 +297,13 @@ async def predict_dust(file: UploadFile = File(...)):
             shutil.copyfileobj(file.file, buffer)
 
         normalize_and_prescale_image(save_path, max_dim=1024)
-        result = analyze_panel_image(save_path)
+        result = analyze_panel_image(
+            save_path,
+            expected_generation_kwh=expected_generation_kwh,
+            system_capacity_kwp=system_capacity_kwp,
+        )
+        result.filename = safe_name
+        _record_dust_result(result)
         return result
     except UnidentifiedImageError as img_err:
         raise HTTPException(status_code=400, detail=str(img_err))
@@ -273,3 +320,33 @@ async def predict_dust(file: UploadFile = File(...)):
                 save_path.unlink()
             except OSError:
                 pass
+
+
+@router.post("/dust/predict", response_model=DustPredictionResponse, summary="Predict Solar Panel Dust Accumulation")
+async def predict_dust(
+    file: UploadFile = File(...),
+    expected_generation_kwh: Optional[float] = Form(None),
+    system_capacity_kwp: Optional[float] = Form(None),
+):
+    return await _handle_dust_prediction(
+        file,
+        expected_generation_kwh=expected_generation_kwh,
+        system_capacity_kwp=system_capacity_kwp,
+    )
+
+
+@router.post(
+    "/dust/predict-image",
+    response_model=DustPredictionResponse,
+    summary="Inspect Solar Panel Dust, Power Loss & Maintenance",
+)
+async def predict_dust_image(
+    file: UploadFile = File(...),
+    expected_generation_kwh: Optional[float] = Form(None),
+    system_capacity_kwp: Optional[float] = Form(None),
+):
+    return await _handle_dust_prediction(
+        file,
+        expected_generation_kwh=expected_generation_kwh,
+        system_capacity_kwp=system_capacity_kwp,
+    )

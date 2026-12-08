@@ -3,6 +3,9 @@ import {
   GenerationPredictionResponse,
   DustPredictionResponse,
   DustReadinessResponse,
+  DustRulesConfig,
+  DustLogEntry,
+  AdminModelsArtifactsResponse,
   BatteryOptimizationResponse,
   SystemStatusResponse,
   User,
@@ -14,6 +17,27 @@ import { getAccessToken } from './supabase';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1';
 const IS_SUPABASE_MODE = (import.meta.env.VITE_AUTH_MODE || 'legacy') === 'supabase';
+const ADMIN_TOKEN_STORAGE_KEY = 'roofwise_admin_token';
+
+export function getAdminPanelToken(): string {
+  if (typeof window === 'undefined') return '';
+  return window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+}
+
+export function setAdminPanelToken(token: string): void {
+  if (typeof window === 'undefined') return;
+  const cleaned = token.trim();
+  if (cleaned) {
+    window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, cleaned);
+  } else {
+    window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+  }
+}
+
+export function clearAdminPanelToken(): void {
+  if (typeof window === 'undefined') return;
+  window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+}
 
 function getCsrfTokenFromCookie(): string | null {
   if (typeof document === 'undefined') return null;
@@ -26,12 +50,18 @@ async function secureFetch(url: string, options: RequestInit = {}): Promise<Resp
   const method = (options.method || 'GET').toUpperCase();
 
   // In Supabase mode, inject Supabase JWT as Bearer token for all requests
-  // (admin routes use legacy cookie auth and don't need this)
+  // (admin routes use legacy cookie auth or X-Admin-Token and don't need Bearer unless missing)
   if (IS_SUPABASE_MODE && !headers.has('Authorization')) {
     const token = await getAccessToken();
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
+  }
+
+  // Attach session-scoped Admin Access Token if entered in /admin portal
+  const adminToken = getAdminPanelToken();
+  if (adminToken && url.includes('/admin/') && !headers.has('X-Admin-Token')) {
+    headers.set('X-Admin-Token', adminToken);
   }
 
   // State-changing requests require CSRF token for cookie-based (legacy/admin) auth
@@ -251,6 +281,37 @@ export const api = {
     return handleResponse<any[]>(res);
   },
 
+  async getAdminModelsArtifacts(): Promise<AdminModelsArtifactsResponse> {
+    const res = await secureFetch(`${API_BASE}/admin/models-artifacts`);
+    return handleResponse<AdminModelsArtifactsResponse>(res);
+  },
+
+  async getAdminDustLogs(limit: number = 50): Promise<DustLogEntry[]> {
+    const res = await secureFetch(`${API_BASE}/admin/dust-logs?limit=${limit}`);
+    return handleResponse<DustLogEntry[]>(res);
+  },
+
+  async getAdminDustRules(): Promise<DustRulesConfig> {
+    const res = await secureFetch(`${API_BASE}/admin/dust-rules`);
+    return handleResponse<DustRulesConfig>(res);
+  },
+
+  async updateAdminDustRules(rules: DustRulesConfig): Promise<DustRulesConfig> {
+    const res = await secureFetch(`${API_BASE}/admin/dust-rules`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rules),
+    });
+    return handleResponse<DustRulesConfig>(res);
+  },
+
+  async resetAdminDustRules(): Promise<DustRulesConfig> {
+    const res = await secureFetch(`${API_BASE}/admin/dust-rules/reset`, {
+      method: 'POST',
+    });
+    return handleResponse<DustRulesConfig>(res);
+  },
+
   // Health & Status
   async getHealth() {
     const res = await secureFetch(`${API_BASE}/health`);
@@ -422,13 +483,31 @@ export const api = {
     }
   },
 
-  async predictDust(file: File, timeoutMs: number = 135000): Promise<DustPredictionResponse> {
+  async predictDust(
+    file: File,
+    timeoutMs: number = 135000,
+    options?: { expectedGenerationKwh?: number; systemCapacityKwp?: number }
+  ): Promise<DustPredictionResponse> {
+    return api.predictDustImage(file, options, timeoutMs);
+  },
+
+  async predictDustImage(
+    file: File,
+    options?: { expectedGenerationKwh?: number; systemCapacityKwp?: number },
+    timeoutMs: number = 135000
+  ): Promise<DustPredictionResponse> {
     const formData = new FormData();
     formData.append('file', file);
+    if (options?.expectedGenerationKwh !== undefined && !Number.isNaN(options.expectedGenerationKwh)) {
+      formData.append('expected_generation_kwh', String(options.expectedGenerationKwh));
+    }
+    if (options?.systemCapacityKwp !== undefined && !Number.isNaN(options.systemCapacityKwp)) {
+      formData.append('system_capacity_kwp', String(options.systemCapacityKwp));
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await secureFetch(`${API_BASE}/dust/predict`, {
+      const res = await secureFetch(`${API_BASE}/dust/predict-image`, {
         method: 'POST',
         body: formData,
         signal: controller.signal,

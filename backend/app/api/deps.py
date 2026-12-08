@@ -1,4 +1,5 @@
 from datetime import datetime
+import hmac
 from typing import Optional
 from fastapi import Request, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -190,6 +191,21 @@ def get_optional_current_user(
         request.state.current_jti = jti
         return user
 
+def _is_valid_admin_token(request: Request) -> bool:
+    """Validate optional environment-configured ADMIN_PANEL_TOKEN using constant-time comparison."""
+    expected = getattr(settings, "ADMIN_PANEL_TOKEN", "").strip()
+    if not expected:
+        return False
+    candidate = (request.headers.get("X-Admin-Token") or "").strip()
+    if not candidate:
+        auth_header = request.headers.get("Authorization") or ""
+        if auth_header.startswith("Bearer "):
+            candidate = auth_header[7:].strip()
+    if not candidate:
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+
 def get_current_admin(
     current_user: User = Depends(get_current_user)
 ) -> User:
@@ -200,6 +216,25 @@ def get_current_admin(
             detail="Administrative privileges required"
         )
     return current_user
+
+
+def require_admin_access(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """
+    Authorize admin access via either a matching environment ADMIN_PANEL_TOKEN
+    or an authenticated administrator RBAC session (fail-closed by default).
+    """
+    if _is_valid_admin_token(request):
+        return None
+    user = get_current_user(request, db)
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrative privileges required",
+        )
+    return user
 
 def verify_csrf(request: Request) -> None:
     """
@@ -212,6 +247,10 @@ def verify_csrf(request: Request) -> None:
     explicit CORS permission, making Bearer tokens inherently CSRF-safe.
     """
     if request.method not in ["POST", "PUT", "DELETE", "PATCH"]:
+        return
+
+    # Valid environment admin token requests use custom headers and are CSRF-safe
+    if _is_valid_admin_token(request):
         return
 
     # Bearer token requests are inherently CSRF-safe — skip cookie-based CSRF check

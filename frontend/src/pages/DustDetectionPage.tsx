@@ -10,7 +10,10 @@ import {
   Trash2,
   Loader2,
   RefreshCw,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ShieldCheck,
+  Zap,
+  Wrench
 } from 'lucide-react';
 import { api } from '../services/api';
 import { DustPredictionResponse } from '../types';
@@ -96,6 +99,8 @@ export const DustDetectionPage: React.FC = () => {
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [result, setResult] = useState<DustPredictionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [systemCapacityInput, setSystemCapacityInput] = useState<string>('');
+  const [expectedGenInput, setExpectedGenInput] = useState<string>('');
 
   const [engineState, setEngineState] = useState<EngineReadinessState>('initializing');
   const [readinessLabel, setReadinessLabel] = useState<string>('Starting AI Engine...');
@@ -283,7 +288,22 @@ export const DustDetectionPage: React.FC = () => {
     setAnalyzing(true);
     setErrorMsg(null);
     try {
-      const res = await api.predictDust(selectedFile);
+      const capNum = systemCapacityInput.trim() ? Number(systemCapacityInput) : undefined;
+      const expNum = expectedGenInput.trim() ? Number(expectedGenInput) : undefined;
+      if (capNum !== undefined && (Number.isNaN(capNum) || capNum < 0)) {
+        setErrorMsg('System capacity (kWp) must be a valid non-negative number.');
+        setAnalyzing(false);
+        return;
+      }
+      if (expNum !== undefined && (Number.isNaN(expNum) || expNum < 0)) {
+        setErrorMsg('Expected generation (kWh) must be a valid non-negative number.');
+        setAnalyzing(false);
+        return;
+      }
+      const res = await api.predictDustImage(selectedFile, {
+        systemCapacityKwp: capNum,
+        expectedGenerationKwh: expNum,
+      });
       setResult(res);
     } catch (err: any) {
       const msg = err?.message || 'Image analysis failed. Please check the image file and try again.';
@@ -464,6 +484,39 @@ export const DustDetectionPage: React.FC = () => {
                 </button>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    System Capacity (kWp) <span className="text-slate-400 font-normal">• Optional</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={systemCapacityInput}
+                    onChange={(e) => setSystemCapacityInput(e.target.value)}
+                    placeholder="e.g., 5.0"
+                    data-testid="dust-capacity-input"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/30 focus:border-forest-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Expected Monthly Generation (kWh) <span className="text-slate-400 font-normal">• Optional</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={expectedGenInput}
+                    onChange={(e) => setExpectedGenInput(e.target.value)}
+                    placeholder="e.g., 600"
+                    data-testid="dust-expected-gen-input"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-600/30 focus:border-forest-700"
+                  />
+                </div>
+              </div>
+
               <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                 <div className="text-xs text-slate-600 space-y-1 text-center sm:text-left">
                   <div>
@@ -543,19 +596,68 @@ export const DustDetectionPage: React.FC = () => {
                   >
                     {result.classification === 'Indeterminate'
                       ? 'Inconclusive (Close-Up Needed)'
+                      : result.dust_level === 'heavy'
+                      ? 'Heavy Dust (High Soiling)'
+                      : result.dust_level === 'medium'
+                      ? 'Medium Dust (Moderate Soiling)'
+                      : result.dust_level === 'low'
+                      ? 'Low Dust (Clean)'
                       : result.classification}
                   </span>
                 </h3>
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {result.dust_level && (
+                  <span
+                    data-testid="dust-level-badge"
+                    className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider border ${
+                      result.dust_level === 'heavy'
+                        ? 'bg-rose-100 text-rose-800 border-rose-300'
+                        : result.dust_level === 'medium'
+                        ? 'bg-amber-100 text-amber-800 border-amber-300'
+                        : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    }`}
+                  >
+                    Dust Level: {result.dust_level}
+                  </span>
+                )}
                 {result.is_demo && <DemoBadge label="HEURISTIC PREVIEW" />}
                 <ModelStatusBadge status={result.model_status} />
               </div>
             </div>
 
-            {/* Score & Dimensions */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            {/* 1. Gatekeeper Verification Status */}
+            <div
+              data-testid="dust-gatekeeper-card"
+              className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                result.is_solar_panel === false || result.classification === 'Non-Solar'
+                  ? 'bg-rose-50 border-rose-200 text-rose-900'
+                  : result.classification === 'Indeterminate'
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              <div className="flex items-center space-x-2 font-semibold">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  Gatekeeper Verification:{' '}
+                  {result.is_solar_panel === false || result.classification === 'Non-Solar'
+                    ? 'Non-Solar / Filtered Out'
+                    : result.classification === 'Indeterminate'
+                    ? 'Solar Panels Detected — Framing/Quality Unsuitable'
+                    : 'Verified Solar Panel Image'}
+                </span>
+              </div>
+              {result.gatekeeper_confidence != null && (
+                <span className="font-bold">
+                  Gatekeeper Score: {(result.gatekeeper_confidence * 100).toFixed(1)}%
+                </span>
+              )}
+            </div>
+
+            {/* 2 & 3. Score, Estimated Power Loss & Resolution */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
                 <span className="text-xs text-slate-500 font-medium">
                   Raw Model Score (Uncalibrated)
@@ -571,20 +673,67 @@ export const DustDetectionPage: React.FC = () => {
                 </span>
               </div>
 
+              <div
+                data-testid="dust-loss-card"
+                className="p-4 rounded-xl bg-amber-50/60 border border-amber-200/80"
+              >
+                <span className="text-xs text-amber-900 font-semibold flex items-center space-x-1">
+                  <Zap className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Estimated Power Loss</span>
+                </span>
+                <p className="text-2xl font-extrabold text-slate-900 mt-1">
+                  {result.estimated_loss_pct_min != null && result.estimated_loss_pct_max != null
+                    ? `~${result.estimated_loss_pct_min}%–${result.estimated_loss_pct_max}%${
+                        result.dust_level === 'heavy' ? '+' : ''
+                      }`
+                    : 'Not Estimated'}
+                </p>
+                <span className="text-[11px] text-slate-600 block leading-snug mt-0.5">
+                  {result.estimated_loss_summary || 'Upload a clear close-up solar photo to estimate loss.'}
+                </span>
+                {result.estimated_energy_loss ? (
+                  <span
+                    data-testid="dust-energy-loss-impact"
+                    className="text-[11px] font-semibold text-amber-900 block mt-1.5 pt-1.5 border-t border-amber-200/70"
+                  >
+                    {result.estimated_energy_loss.summary}
+                  </span>
+                ) : (
+                  result.dust_level && (
+                    <span className="text-[11px] text-slate-500 block mt-1.5 pt-1.5 border-t border-amber-200/50">
+                      Optional: Enter System Capacity (kWp) or Expected Generation (kWh) above to calculate estimated kWh impact.
+                    </span>
+                  )
+                )}
+              </div>
+
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
                 <span className="text-xs text-slate-500 font-medium">Processed Resolution</span>
                 <p className="text-2xl font-extrabold text-slate-900 mt-1">
                   {result.image_width} × {result.image_height}
                 </p>
-                <span className="text-[11px] text-slate-500">Resampled to 224×224 RGB</span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 col-span-2 sm:col-span-1">
-                <span className="text-xs text-slate-500 font-medium">Architecture</span>
-                <p className="text-sm font-bold text-forest-900 mt-2">EfficientNetB0 + Gatekeeper</p>
-                <span className="text-[11px] text-slate-500">Two-stage PyTorch Pipeline</span>
+                <span className="text-[11px] text-slate-500 block">Resampled to 224×224 RGB</span>
+                {result.urgency && (
+                  <span className="inline-block mt-1.5 text-[11px] font-bold text-forest-800">
+                    Urgency: {result.urgency}
+                  </span>
+                )}
               </div>
             </div>
+
+            {result.quality_warnings && result.quality_warnings.length > 0 && result.classification !== 'Indeterminate' && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                <div className="font-bold flex items-center space-x-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Image Quality Notice</span>
+                </div>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {result.quality_warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {result.classification === 'Indeterminate' && (
               <div
@@ -604,9 +753,9 @@ export const DustDetectionPage: React.FC = () => {
               </div>
             )}
 
-            {/* Cleaning Advisory Box */}
+            {/* 4. Cleaning Advisory & Step-by-Step Maintenance Instructions */}
             <div
-              className={`p-5 rounded-xl border text-sm leading-relaxed space-y-2 ${
+              className={`p-5 rounded-xl border text-sm leading-relaxed space-y-3 ${
                 result.classification === 'Non-Solar'
                   ? 'bg-rose-50 border-rose-200 text-rose-950'
                   : result.classification === 'Indeterminate'
@@ -627,13 +776,26 @@ export const DustDetectionPage: React.FC = () => {
                 </span>
               </div>
               <p>{result.cleaning_recommendation}</p>
+              {result.maintenance_steps && result.maintenance_steps.length > 0 && (
+                <div className="border-t border-slate-200/50 pt-2.5">
+                  <p className="text-xs font-bold flex items-center space-x-1.5 mb-1.5">
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span>Step-by-Step Maintenance & Safety Protocol</span>
+                  </p>
+                  <ol className="list-decimal pl-5 space-y-1 text-xs">
+                    {result.maintenance_steps.map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
               <p className="text-xs opacity-90 border-t border-slate-200/40 pt-2">
                 <strong>
                   {result.classification === 'Non-Solar'
                     ? 'Upload Guidance:'
                     : result.classification === 'Indeterminate'
                     ? 'Close-Up Photo Guidance:'
-                    : 'Cleaning Protocol:'}
+                    : 'Safety Tip:'}
                 </strong>{' '}
                 {result.maintenance_tip}
               </p>

@@ -14,7 +14,8 @@ import gc
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException, Header, status
+from typing import Optional
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, status
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import UnidentifiedImageError
 
@@ -84,15 +85,12 @@ async def health_check():
     }
 
 
-@app.post(
-    "/api/v1/dust/predict",
-    response_model=DustPredictionResponse,
-    summary="Predict Solar Panel Dust Accumulation"
-)
-async def predict_dust_microservice(
-    file: UploadFile = File(...),
-    x_internal_gateway_secret: str = Header(None, alias="X-Internal-Gateway-Secret")
-):
+async def _run_dust_microservice_inference(
+    file: UploadFile,
+    x_internal_gateway_secret: Optional[str],
+    expected_generation_kwh: Optional[float] = None,
+    system_capacity_kwp: Optional[float] = None,
+) -> DustPredictionResponse:
     # 1. Security Check: enforce internal gateway secret in production
     if settings.ENVIRONMENT == "production":
         expected = settings.INTERNAL_GATEWAY_SECRET
@@ -146,7 +144,12 @@ async def predict_dust_microservice(
 
             # Run inference via ML2 pipeline
             from app.services.dust_service import analyze_panel_image
-            result = analyze_panel_image(temp_path)
+            result = analyze_panel_image(
+                temp_path,
+                expected_generation_kwh=expected_generation_kwh,
+                system_capacity_kwp=system_capacity_kwp,
+            )
+            result.filename = safe_name
             gc.collect()
             return result
         except HTTPException:
@@ -164,3 +167,41 @@ async def predict_dust_microservice(
                     temp_path.unlink()
                 except OSError:
                     pass
+
+
+@app.post(
+    "/api/v1/dust/predict",
+    response_model=DustPredictionResponse,
+    summary="Predict Solar Panel Dust Accumulation"
+)
+async def predict_dust_microservice(
+    file: UploadFile = File(...),
+    expected_generation_kwh: Optional[float] = Form(None),
+    system_capacity_kwp: Optional[float] = Form(None),
+    x_internal_gateway_secret: str = Header(None, alias="X-Internal-Gateway-Secret")
+):
+    return await _run_dust_microservice_inference(
+        file,
+        x_internal_gateway_secret,
+        expected_generation_kwh=expected_generation_kwh,
+        system_capacity_kwp=system_capacity_kwp,
+    )
+
+
+@app.post(
+    "/api/v1/dust/predict-image",
+    response_model=DustPredictionResponse,
+    summary="Inspect Solar Panel Dust, Power Loss & Maintenance"
+)
+async def predict_dust_image_microservice(
+    file: UploadFile = File(...),
+    expected_generation_kwh: Optional[float] = Form(None),
+    system_capacity_kwp: Optional[float] = Form(None),
+    x_internal_gateway_secret: str = Header(None, alias="X-Internal-Gateway-Secret")
+):
+    return await _run_dust_microservice_inference(
+        file,
+        x_internal_gateway_secret,
+        expected_generation_kwh=expected_generation_kwh,
+        system_capacity_kwp=system_capacity_kwp,
+    )

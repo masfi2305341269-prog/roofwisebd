@@ -38,6 +38,9 @@ services:
       - key: INTERNAL_GATEWAY_SECRET
         sync: false            # Shared secret between Core API and Dust API (min 16 chars)
 
+      - key: ADMIN_PANEL_TOKEN
+        sync: false            # Optional secret token protecting /api/v1/admin/* and /admin
+
       - key: AUTH_MODE
         value: supabase
 

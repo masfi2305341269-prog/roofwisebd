@@ -119,3 +119,24 @@ class AssessmentRecord(Base):
     notes = Column(Text, nullable=True)
 
     user = relationship("User", back_populates="assessments")
+
+
+class DustInspectionLog(Base):
+    """Audit log of ML2 image-based solar panel dust inspections."""
+    __tablename__ = "dust_inspection_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True, nullable=False)
+    filename = Column(String(255), nullable=False)
+    is_solar_panel = Column(Boolean, default=True, nullable=False)
+    gatekeeper_confidence = Column(Float, nullable=True)
+    dust_level = Column(String(20), nullable=True)  # "low", "medium", "heavy", or None
+    classification = Column(String(32), nullable=False)
+    confidence = Column(Float, nullable=True)
+    estimated_loss_pct_min = Column(Float, nullable=True)
+    estimated_loss_pct_max = Column(Float, nullable=True)
+    estimated_loss_summary = Column(String(255), nullable=True)
+    estimated_energy_loss_summary = Column(String(255), nullable=True)
+    urgency = Column(String(64), nullable=True)
+    model_status = Column(String(120), nullable=True)
+    notes = Column(Text, nullable=True)

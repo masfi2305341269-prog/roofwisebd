@@ -196,6 +196,7 @@ def assess_surface_inspection_suitability(
         h = raw_height or im.size[1]
         rgb_small = _convert_to_rgb(im).resize((224, 224), Image.Resampling.BILINEAR)
         hsv = np.asarray(rgb_small.convert("HSV"))
+        gray = np.asarray(rgb_small.convert("L"), dtype=np.float32)
 
     min_dim = min(w, h)
     aspect_ratio = max(w, h) / max(1, min_dim)
@@ -205,8 +206,14 @@ def assess_surface_inspection_suitability(
     bright_bg_ratio = float(np.mean((v > 180) & (s < 60)))
     top_bright_bg_ratio = float(np.mean((v[:75] > 180) & (s[:75] < 60)))
     specular_glare_ratio = float(np.mean((v >= 245) & (s <= 25)))
+    lap = (
+        gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
+        - 4.0 * gray[1:-1, 1:-1]
+    )
+    laplacian_variance = float(np.var(lap))
 
     reasons = []
+    warnings = []
     if min_dim < 400:
         reasons.append(
             f"Low image resolution ({w}x{h} px; shortest side < 400 px blurs surface dust when resized to 224x224)"
@@ -224,10 +231,23 @@ def assess_surface_inspection_suitability(
         reasons.append(
             f"Strong surface glare or overexposure ({specular_glare_ratio * 100:.0f}% saturated highlights) obscures surface detail"
         )
+    elif specular_glare_ratio >= 0.15:
+        warnings.append(
+            f"Moderate sunlight glare detected ({specular_glare_ratio * 100:.0f}% saturated highlights); consider retaking at a slight angle if verdict looks off."
+        )
+    if 0.01 <= laplacian_variance < 25.0:
+        reasons.append(
+            f"Image appears heavily blurred or out of focus (edge sharpness score {laplacian_variance:.1f} < 25.0)"
+        )
+    elif 25.0 <= laplacian_variance < 90.0:
+        warnings.append(
+            f"Slightly soft focus detected (sharpness {laplacian_variance:.1f}); a crisper close-up improves soiling accuracy."
+        )
 
     return {
         "suitable": len(reasons) == 0,
         "reasons": reasons,
+        "warnings": warnings,
         "metrics": {
             "width": w,
             "height": h,
@@ -236,5 +256,6 @@ def assess_surface_inspection_suitability(
             "bright_background_ratio": round(bright_bg_ratio, 4),
             "top_bright_background_ratio": round(top_bright_bg_ratio, 4),
             "specular_glare_ratio": round(specular_glare_ratio, 4),
+            "laplacian_variance": round(laplacian_variance, 2),
         },
     }

@@ -119,11 +119,36 @@ export interface DustReadinessResponse {
   message?: string | null;
 }
 
+export interface EstimatedEnergyLoss {
+  system_capacity_kwp?: number;
+  baseline_kwh: number;
+  baseline_daily_kwh?: number;
+  period_label: string;
+  loss_kwh_min: number;
+  loss_kwh_max: number;
+  daily_loss_kwh_min?: number;
+  daily_loss_kwh_max?: number;
+  summary: string;
+  source: string;
+}
+
 export interface DustPredictionResponse {
   filename: string;
   image_width: number;
   image_height: number;
   classification: 'Clean' | 'Dusty' | 'Non-Solar' | 'Indeterminate';
+  is_solar_panel?: boolean;
+  gatekeeper_confidence?: number | null;
+  dust_level?: 'low' | 'medium' | 'heavy' | null;
+  confidence?: number | null;
+  soiling_probability?: number | null;
+  estimated_loss_pct_min?: number | null;
+  estimated_loss_pct_max?: number | null;
+  estimated_loss_summary?: string | null;
+  estimated_energy_loss?: EstimatedEnergyLoss | null;
+  urgency?: string | null;
+  maintenance_steps?: string[];
+  quality_warnings?: string[];
   model_score: number | null;
   raw_model_score?: number | null;
   score_interpretation?: string | null;
@@ -134,6 +159,61 @@ export interface DustPredictionResponse {
   maintenance_tip: string;
   is_demo: boolean;
   explanation: string;
+}
+
+export interface DustRuleLevelConfig {
+  label: string;
+  loss_pct_min: number;
+  loss_pct_max: number;
+  urgency: string;
+  summary: string;
+  maintenance_steps: string[];
+}
+
+export interface DustRulesConfig {
+  low: DustRuleLevelConfig;
+  medium: DustRuleLevelConfig;
+  heavy: DustRuleLevelConfig;
+  updated_at?: string | null;
+}
+
+export interface DustLogEntry {
+  id?: number | null;
+  created_at: string;
+  filename: string;
+  is_solar_panel: boolean;
+  gatekeeper_confidence?: number | null;
+  dust_level?: 'low' | 'medium' | 'heavy' | string | null;
+  classification: string;
+  confidence?: number | null;
+  estimated_loss_pct_min?: number | null;
+  estimated_loss_pct_max?: number | null;
+  estimated_loss_summary?: string | null;
+  estimated_energy_loss_summary?: string | null;
+  urgency?: string | null;
+  model_status?: string | null;
+  notes?: string | null;
+}
+
+export interface AdminModelArtifactItem {
+  model_group: string;
+  artifact_name: string;
+  loaded: boolean;
+  local_exists: boolean;
+  local_path: string;
+  file_size_mb?: number | null;
+  r2_url_configured: boolean;
+  r2_env_var: string;
+  notes?: string | null;
+}
+
+export interface AdminModelsArtifactsResponse {
+  service_role: string;
+  dust_microservice_configured: boolean;
+  dust_microservice_reachable?: boolean | null;
+  dust_microservice_ml2_loaded?: boolean | null;
+  model_base_url_configured: boolean;
+  artifacts: AdminModelArtifactItem[];
 }
 
 export interface ApplianceItem {

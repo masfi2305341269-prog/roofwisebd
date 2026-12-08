@@ -93,10 +93,11 @@ class Settings(BaseModel):
     ML3_MODEL_URL: str = os.getenv("ML3_MODEL_URL", "").strip()
     ML3_FEATURES_URL: str = os.getenv("ML3_FEATURES_URL", "").strip()
 
-    # Two-Backend Microservice Architecture
+    # Two-Backend Microservice Architecture & Protected Admin Token
     SERVICE_ROLE: str = os.getenv("SERVICE_ROLE", "core").lower()
     DUST_SERVICE_URL: str = os.getenv("DUST_SERVICE_URL", "").strip()
     INTERNAL_GATEWAY_SECRET: str = os.getenv("INTERNAL_GATEWAY_SECRET", "").strip()
+    ADMIN_PANEL_TOKEN: str = os.getenv("ADMIN_PANEL_TOKEN", "").strip()
     MAX_CONCURRENT_INFERENCES: int = int(os.getenv("MAX_CONCURRENT_INFERENCES", "1"))
 
     DATABASE_URL: str = Field(default_factory=lambda: os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR}/roofwise.db"))
